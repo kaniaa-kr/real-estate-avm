@@ -71,22 +71,24 @@ export function HudBar({
   return (
     <header role="banner" className="relative z-30 w-full flex justify-center px-1.5 sm:px-4 pt-0 pointer-events-none">
       <div className="sims-hud-bar pointer-events-auto flex flex-wrap items-center justify-center gap-1.5 sm:gap-3 md:gap-4 px-2 sm:px-5 py-1.5 sm:py-2 max-w-[calc(100vw-12px)]">
-        {/* 1. Badge akurasi R² */}
-        <button
-          type="button"
-          onClick={() => {
-            playClickSound();
-            onOpenModelInfo?.();
-          }}
-          title="Akurasi model R² (klik untuk info model)"
-          aria-label={`Akurasi model R2 ${r2Display}. Buka info model`}
-          className="sims-badge-round sims-badge-cyan w-9 h-9 sm:w-11 sm:h-11 flex-col leading-none shrink-0 transition-transform hover:scale-105"
-        >
-          <span className="text-[7px] sm:text-[8px] font-extrabold tracking-wider uppercase text-white/95">
-            ML R²
-          </span>
-          <span className="text-[10px] sm:text-xs font-black font-display">{r2Display}</span>
-        </button>
+        {/* 1. Badge akurasi R² — sekunder, disembunyikan di ponsel */}
+        <div className="hidden sm:flex shrink-0">
+          <button
+            type="button"
+            onClick={() => {
+              playClickSound();
+              onOpenModelInfo?.();
+            }}
+            title="Akurasi model R² (klik untuk info model)"
+            aria-label={`Akurasi model R2 ${r2Display}. Buka info model`}
+            className="sims-badge-round sims-badge-cyan w-9 h-9 sm:w-11 sm:h-11 flex-col leading-none shrink-0 transition-transform hover:scale-105"
+          >
+            <span className="text-[7px] sm:text-[8px] font-extrabold tracking-wider uppercase text-white/95">
+              ML R²
+            </span>
+            <span className="text-[10px] sm:text-xs font-black font-display">{r2Display}</span>
+          </button>
+        </div>
 
         {/* 2. Pil harga utama — prioritas ruang, tidak boleh terpotong */}
         <div className="flex flex-col items-center shrink-0">

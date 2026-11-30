@@ -15,7 +15,6 @@ export type BuildDockTab = "structure" | "quality" | "location" | "facilities";
 export interface BuildDockProps {
   values: FeatureValues;
   onChange: (name: string, value: string) => void;
-  onRandomize?: () => void;
   fieldErrors?: FieldErrors;
   className?: string;
 }
@@ -39,7 +38,6 @@ const KITCHEN_QUALITY_META: Record<string, { label: string; desc: string }> = {
 export function BuildDock({
   values,
   onChange,
-  onRandomize,
   fieldErrors = {},
   className = "",
 }: BuildDockProps) {
@@ -112,7 +110,6 @@ export function BuildDock({
     >
       {/* Baris tab kategori — menempel rata di garis putih atas dock */}
       <div className="relative z-10 flex w-full items-end gap-2 px-1 sm:px-4 -mb-[2.5px]">
-        <div className="hidden sm:block sm:w-11 shrink-0" aria-hidden="true" />
         <div className="flex-1 min-w-0 overflow-x-auto no-scrollbar">
           <div
             role="tablist"
@@ -144,19 +141,6 @@ export function BuildDock({
             })}
           </div>
         </div>
-        {onRandomize ? (
-          <button
-            type="button"
-            onClick={onRandomize}
-            title="Acak Spesifikasi Rumah"
-            aria-label="Acak Spesifikasi Rumah"
-            className="sims-btn-round sims-btn-green shrink-0 w-10 h-10 sm:w-11 sm:h-11 text-lg"
-          >
-            <span aria-hidden="true">↺</span>
-          </button>
-        ) : (
-          <div className="w-10 sm:w-11 shrink-0" aria-hidden="true" />
-        )}
       </div>
 
       {/* Dock biru langit */}

@@ -9,7 +9,8 @@ import { HudBar } from "@/components/sims/HudBar";
 import { QualitySelector } from "@/components/sims/QualitySelector";
 import { SavedScenarios } from "@/components/sims/SavedScenarios";
 import { Toast } from "@/components/sims/Toast";
-import { WorldViewport } from "@/components/sims/WorldViewport";
+import { WorldViewport, type WorldViewportHandle } from "@/components/sims/WorldViewport";
+import { ZoomControls } from "@/components/sims/ZoomControls";
 import { DISCLAIMER_TEXT } from "@/lib/disclaimer";
 import { featuresConfig } from "@/lib/features";
 import { PRESETS, type Preset } from "@/lib/presets";
@@ -27,23 +28,25 @@ import { type FeatureValues, initialValues } from "@/lib/validation";
 export function SimsApp() {
   const { phase, warming, retry: retryServer } = useServerStatus();
 
-  // 0. Ukur area yang terlihat (antara HUD dan dock) supaya denah dipusatkan
-  //    di sana, bukan di tengah layar penuh.
+  // 0. Ukur tinggi HUD & dock ke CSS variables --hud-h/--dock-h supaya semua
+  //    kontrol melayang diposisikan dari area terlihat, bukan angka tetap.
   const topBandRef = useRef<HTMLDivElement>(null);
   const dockRef = useRef<HTMLElement>(null);
-  const [visibleBand, setVisibleBand] = useState<{ top: number; bottom: number } | null>(
-    null,
-  );
+  const worldRef = useRef<WorldViewportHandle>(null);
+  const [chrome, setChrome] = useState({ hud: 0, dock: 0, viewport: 0 });
+  const [worldZoom, setWorldZoom] = useState(100);
 
   useEffect(() => {
     const measure = () => {
-      const top = topBandRef.current?.getBoundingClientRect().bottom;
-      const bottom = dockRef.current?.getBoundingClientRect().top;
-      if (top === undefined || bottom === undefined) return;
-      setVisibleBand((prev) =>
-        prev && Math.abs(prev.top - top) < 0.5 && Math.abs(prev.bottom - bottom) < 0.5
+      const hud = topBandRef.current?.getBoundingClientRect().height ?? 0;
+      const dock = dockRef.current?.getBoundingClientRect().height ?? 0;
+      const viewport = window.innerHeight;
+      setChrome((prev) =>
+        Math.abs(prev.hud - hud) < 0.5 &&
+        Math.abs(prev.dock - dock) < 0.5 &&
+        Math.abs(prev.viewport - viewport) < 0.5
           ? prev
-          : { top, bottom },
+          : { hud, dock, viewport },
       );
     };
 
@@ -57,6 +60,23 @@ export function SimsApp() {
       window.removeEventListener("resize", measure);
     };
   }, []);
+
+  const shellStyle =
+    chrome.hud > 0
+      ? ({
+          "--hud-h": `${chrome.hud}px`,
+          "--dock-h": `${chrome.dock}px`,
+        } as React.CSSProperties)
+      : undefined;
+
+  const focusBottomPx =
+    chrome.hud > 0 && chrome.viewport > 0
+      ? chrome.viewport - chrome.dock
+      : undefined;
+
+  const handleZoomIn = useCallback(() => worldRef.current?.zoomIn(), []);
+  const handleZoomOut = useCallback(() => worldRef.current?.zoomOut(), []);
+  const handleZoomFit = useCallback(() => worldRef.current?.fit(), []);
 
   // 1. Sumber kebenaran state 10 fitur
   const [values, setValues] = useState<FeatureValues>(() =>
@@ -160,23 +180,32 @@ export function SimsApp() {
   }, [showToast]);
 
   return (
-    <div className="relative h-dvh w-full overflow-hidden overscroll-none select-none sims-font-body text-slate-800">
+    <div
+      className="relative h-dvh w-full overflow-hidden overscroll-none select-none sims-font-body text-slate-800"
+      style={shellStyle}
+    >
       {/* ========================================================
           A. DUNIA PENUH LAYAR — lapisan paling bawah (z-0)
           ======================================================== */}
       <WorldViewport
+        ref={worldRef}
         values={values}
-        focusTopPx={visibleBand?.top}
-        focusBottomPx={visibleBand?.bottom}
+        focusTopPx={chrome.hud || undefined}
+        focusBottomPx={focusBottomPx}
+        onZoomChange={setWorldZoom}
       />
 
       {/* ========================================================
-          B. OVERLAY TRANSFARAN — HUD, denah, kontrol, dock
+          B. OVERLAY TRANSFARAN — HUD, kontrol, dock
           Wadah ini pointer-events-none supaya dunia di belakangnya tetap bisa
           digeser/di-zoom; hanya kontrol nyata yang menangkap klik.
           ======================================================== */}
-      <div className="pointer-events-none absolute inset-0 z-10 flex flex-col">
-        <div ref={topBandRef} className="w-full shrink-0">
+      <div className="pointer-events-none absolute inset-0 z-10">
+        {/* HUD di tengah-atas; tingginya diukur sebagai --hud-h */}
+        <div
+          ref={topBandRef}
+          className="absolute inset-x-0 top-0 z-30 flex w-full flex-col items-center"
+        >
           {/* BANNER SERVER WARM-UP (COLD START) */}
           {phase !== "ready" && (
             <div
@@ -222,14 +251,17 @@ export function SimsApp() {
           />
         </div>
 
-        {/* ========================================================
-            C. KONTROL MELAYANG DI ATAS DUNIA
-            ======================================================== */}
-        <main className="pointer-events-none relative min-h-0 w-full flex-1 overflow-hidden">
-
-        {/* Partikel selebrasi */}
+        {/* Partikel selebrasi — dipusatkan di area terlihat */}
         {showParticles && (
-          <div className="absolute inset-0 pointer-events-none flex items-center justify-center z-40">
+          <div
+            className="pointer-events-none absolute z-40 flex items-center justify-center"
+            style={{
+              top: "var(--hud-h, 76px)",
+              bottom: "var(--dock-h, 250px)",
+              left: 0,
+              right: 0,
+            }}
+          >
             {[
               { dx: "-65px", dy: "-70px", color: "#68C928" },
               { dx: "65px", dy: "-65px", color: "#A3F763" },
@@ -262,16 +294,15 @@ export function SimsApp() {
           onClick={handleSoundToggle}
           aria-label={soundOn ? "Matikan efek suara" : "Aktifkan efek suara"}
           title={soundOn ? "Suara aktif (klik untuk mematikan)" : "Suara bisu (klik untuk mengaktifkan)"}
-          className={`sims-btn-round pointer-events-auto absolute left-2.5 sm:left-4 top-2.5 sm:top-3 z-30 w-10 h-10 sm:w-12 sm:h-12 text-lg ${
+          className={`sims-control-top-left sims-btn-round pointer-events-auto w-10 h-10 sm:w-11 sm:h-11 text-lg ${
             soundOn ? "sims-btn-green" : "sims-btn-silver"
           }`}
         >
           <span aria-hidden="true">{soundOn ? "🔊" : "🔇"}</span>
         </button>
 
-        {/* Preset, Analisis ML, Skenario — kanan atas */}
-        <div className="pointer-events-auto absolute right-2.5 sm:right-4 top-2.5 sm:top-3 z-30 flex items-center gap-2 sm:gap-2.5">
-
+        {/* Kanan atas — kolom vertikal preset, analisis, simpan */}
+        <div className="sims-control-top-right pointer-events-auto flex flex-col items-center gap-1.5">
           <button
             type="button"
             onClick={() => {
@@ -280,7 +311,7 @@ export function SimsApp() {
             }}
             title="Pilih preset rumah cepat"
             aria-label="Pilih preset rumah"
-            className="sims-btn-round sims-btn-purple w-10 h-10 sm:w-12 sm:h-12 text-lg"
+            className="sims-btn-round sims-btn-purple w-10 h-10 text-lg"
           >
             <span aria-hidden="true">🏷️</span>
           </button>
@@ -292,7 +323,7 @@ export function SimsApp() {
             }}
             title="Analisis ML & faktor penentu harga"
             aria-label="Buka analisis ML"
-            className="sims-btn-round sims-btn-silver w-10 h-10 sm:w-12 sm:h-12 text-lg"
+            className="sims-btn-round sims-btn-silver w-10 h-10 text-lg"
           >
             <span aria-hidden="true">🔍</span>
           </button>
@@ -304,16 +335,14 @@ export function SimsApp() {
             }}
             title="Skenario properti tersimpan"
             aria-label="Buka skenario tersimpan"
-            className="sims-btn-round sims-btn-blue w-9 h-9 sm:w-10 sm:h-10 text-sm"
+            className="sims-btn-round sims-btn-blue w-10 h-10 text-base"
           >
             <span aria-hidden="true">💾</span>
           </button>
         </div>
 
-        {/* Selector kualitas (desktop kanan tengah, mobile kiri bawah).
-            Dibungkus div transparan agar tetap bisa diklik meski overlay
-            induknya pointer-events-none. */}
-        <div className="pointer-events-auto">
+        {/* Kanan tengah — QualitySelector, dipusatkan di area terlihat */}
+        <div className="sims-quality-dock pointer-events-auto">
           <QualitySelector
             value={Number(values.OverallQual || 6)}
             error={fieldErrors.OverallQual}
@@ -321,9 +350,30 @@ export function SimsApp() {
           />
         </div>
 
+        {/* Kiri bawah — kontrol zoom, tepat di atas dock */}
+        <div className="sims-control-bottom-left pointer-events-auto">
+          <ZoomControls
+            zoomPercent={worldZoom}
+            onZoomIn={handleZoomIn}
+            onZoomOut={handleZoomOut}
+            onFit={handleZoomFit}
+          />
+        </div>
+
+        {/* Kanan bawah — acak spesifikasi, tepat di atas dock */}
+        <button
+          type="button"
+          onClick={handleRandomize}
+          title="Acak Spesifikasi Rumah"
+          aria-label="Acak Spesifikasi Rumah"
+          className="sims-control-bottom-right sims-btn-round sims-btn-green pointer-events-auto w-10 h-10 sm:w-11 sm:h-11 text-lg"
+        >
+          <span aria-hidden="true">↺</span>
+        </button>
+
         {/* Tombol coba lagi */}
         {status === "error" && (
-          <div className="pointer-events-auto absolute top-16 sm:top-20 left-1/2 -translate-x-1/2 z-30">
+          <div className="sims-retry pointer-events-auto z-30">
             <button
               type="button"
               onClick={retryPrediction}
@@ -334,34 +384,33 @@ export function SimsApp() {
             </button>
           </div>
         )}
-        </main>
 
-      {/* ========================================================
-          D. BOTTOM BUILD DOCK + DISCLAIMER
-          ======================================================== */}
-      <footer
-        ref={dockRef}
-        className="pointer-events-auto w-full z-20 flex flex-col justify-end shrink-0"
-      >
-        <BuildDock
-          values={values}
-          fieldErrors={fieldErrors}
-          onChange={handleFeatureChange}
-          onRandomize={handleRandomize}
-        />
-
-        <div
-          role="note"
-          aria-label="Academic disclaimer"
-          className="w-full bg-white/95 pt-1 px-3 pb-safe text-center border-t border-sky-200"
+        {/* ========================================================
+            D. BOTTOM BUILD DOCK + DISCLAIMER
+            ======================================================== */}
+        <footer
+          ref={dockRef}
+          className="sims-dock-bottom pointer-events-auto z-20 flex w-full flex-col justify-end"
         >
-          <p className="text-[9px] sm:text-[10px] text-slate-600 sims-font-body tracking-wide leading-tight">
-            <strong className="text-emerald-700 uppercase mr-1">Disclaimer:</strong>
-            {DISCLAIMER_TEXT}
-          </p>
-        </div>
-      </footer>
+          <BuildDock
+            values={values}
+            fieldErrors={fieldErrors}
+            onChange={handleFeatureChange}
+          />
+
+          <div
+            role="note"
+            aria-label="Academic disclaimer"
+            className="w-full bg-white/95 pt-1 px-3 pb-safe text-center border-t border-sky-200"
+          >
+            <p className="text-[9px] sm:text-[10px] text-slate-600 sims-font-body tracking-wide leading-tight">
+              <strong className="text-emerald-700 uppercase mr-1">Disclaimer:</strong>
+              {DISCLAIMER_TEXT}
+            </p>
+          </div>
+        </footer>
       </div>
+
 
       {/* ========================================================
           E. TOAST
