@@ -105,13 +105,12 @@ export function QualitySelector({
       <aside
         id={selectorId}
         aria-label="Kualitas material dan finishing bangunan, skala 1 sampai 10"
-        className={`hidden md:flex flex-col items-center gap-1 p-1.5 rounded-2xl bg-white/35 border-2 border-white/80 backdrop-blur-sm shadow-lg absolute right-2 sm:right-4 top-1/2 -translate-y-1/2 z-20 ${className}`}
+        className={`hidden md:flex flex-col items-center gap-1 p-1.5 rounded-2xl bg-white/80 border-2 border-white/90 backdrop-blur-sm shadow-lg ${className}`}
       >
         <div className="w-full px-0.5 text-center leading-none pb-0.5">
           <span className="block text-[8px] font-black uppercase tracking-wide text-slate-700">
-            Kualitas Material
+            Kualitas • {currentLevel.label} (1–10)
           </span>
-          <span className="block text-[8px] font-extrabold text-slate-600">(1–10)</span>
         </div>
 
         <button
@@ -120,7 +119,7 @@ export function QualitySelector({
           disabled={value >= 10}
           aria-label="Naikkan kualitas material"
           title="Naikkan kualitas material"
-          className="w-12 h-7 rounded-t-2xl bg-white/90 hover:bg-white border-2 border-white shadow-lg flex items-center justify-center text-slate-600 active:scale-90 transition disabled:opacity-40"
+          className="w-11 h-6 rounded-t-2xl bg-white/90 hover:bg-white border-2 border-white shadow-lg flex items-center justify-center text-slate-600 active:scale-90 transition disabled:opacity-40"
         >
           <Chevron direction="up" />
         </button>
@@ -128,7 +127,7 @@ export function QualitySelector({
         <div
           {...sliderAria}
           aria-label={`Kualitas material: ${value} dari 10, ${currentLevel.label}`}
-          className="w-12 h-12 rounded-full bg-slate-800/90 border-[2.5px] border-white shadow-lg flex items-center justify-center text-white focus:outline-none focus-visible:ring-4 focus-visible:ring-lime-300/70"
+          className="w-11 h-11 rounded-full bg-slate-800/90 border-[2.5px] border-white shadow-lg flex items-center justify-center text-white focus:outline-none focus-visible:ring-4 focus-visible:ring-lime-300/70"
         >
           <span className="font-display text-lg font-black leading-none">{value}</span>
         </div>
@@ -139,14 +138,10 @@ export function QualitySelector({
           disabled={value <= 1}
           aria-label="Turunkan kualitas material"
           title="Turunkan kualitas material"
-          className="w-12 h-7 rounded-b-2xl bg-white/90 hover:bg-white border-2 border-white shadow-lg flex items-center justify-center text-slate-600 active:scale-90 transition disabled:opacity-40"
+          className="w-11 h-6 rounded-b-2xl bg-white/90 hover:bg-white border-2 border-white shadow-lg flex items-center justify-center text-slate-600 active:scale-90 transition disabled:opacity-40"
         >
           <Chevron direction="down" />
         </button>
-
-        <span className="max-w-[82px] text-center text-[9px] font-extrabold text-white bg-slate-800/85 border border-white/70 rounded-full px-1.5 py-0.5 leading-tight">
-          {value} • {currentLevel.label}
-        </span>
 
         {error && (
           <p
@@ -159,7 +154,7 @@ export function QualitySelector({
       </aside>
 
       {/* Mobile: pil ringkas di kiri bawah, tidak menutupi denah */}
-      <div className="md:hidden absolute left-2.5 bottom-2.5 z-20 flex flex-col items-start gap-1">
+      <div className="md:hidden flex flex-col items-start gap-1">
         <span className="ml-1 rounded-full bg-slate-800/85 px-2 py-0.5 text-[8px] font-black uppercase tracking-wide text-white shadow">
           Kualitas Material (1–10)
         </span>
@@ -170,7 +165,7 @@ export function QualitySelector({
             disabled={value <= 1}
             aria-label="Turunkan kualitas material"
             title="Turunkan kualitas material"
-            className="w-8 h-8 rounded-full bg-white border-2 border-slate-200 shadow flex items-center justify-center text-slate-600 active:scale-90 transition disabled:opacity-40"
+            className="w-8 h-8 rounded-full bg-white border-2 border-slate-200 shadow flex items-center justify-center text-slate-600 active:scale-90 transition disabled:opacity-40 focus-visible:ring-2 focus-visible:ring-lime-400"
           >
             <Chevron direction="down" />
           </button>
@@ -187,11 +182,11 @@ export function QualitySelector({
             disabled={value >= 10}
             aria-label="Naikkan kualitas material"
             title="Naikkan kualitas material"
-            className="w-8 h-8 rounded-full bg-white border-2 border-slate-200 shadow flex items-center justify-center text-slate-600 active:scale-90 transition disabled:opacity-40"
+            className="w-8 h-8 rounded-full bg-white border-2 border-slate-200 shadow flex items-center justify-center text-slate-600 active:scale-90 transition disabled:opacity-40 focus-visible:ring-2 focus-visible:ring-lime-400"
           >
             <Chevron direction="up" />
           </button>
-          <span className="max-w-[112px] text-[9px] font-extrabold text-slate-700 leading-tight">
+          <span className="max-w-[92px] text-[9px] font-extrabold text-slate-700 leading-tight">
             {value} • {currentLevel.label}
           </span>
         </div>
