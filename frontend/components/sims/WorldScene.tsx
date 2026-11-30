@@ -3,21 +3,114 @@
 import React, { useCallback, useEffect, useId, useRef, useState } from "react";
 
 import { getNeighborhoodName } from "@/lib/neighborhoods";
+import {
+  CAMERA_EASE_MS,
+  DESIGN_HEIGHT,
+  DESIGN_WIDTH,
+  GRASS_ALT,
+  GRASS_ALT_OPACITY,
+  GRASS_BASE,
+  GRASS_TILE,
+  MAX_ZOOM,
+  MIN_ZOOM,
+  WORLD_FOCUS,
+  WORLD_PAINT_EXTENT,
+  WORLD_PAN_EXTENT,
+  ZOOM_BUTTON_FACTOR,
+  ZOOM_WHEEL_SENSITIVITY,
+} from "@/lib/world-constants";
 import type { FeatureValues } from "@/lib/validation";
 
-const MIN_ZOOM = 0.75;
-const MAX_ZOOM = 2;
-const ZOOM_STEP = 0.2;
-
-function clampZoom(zoom: number): number {
-  return Math.min(MAX_ZOOM, Math.max(MIN_ZOOM, zoom));
+/** Kamera denah: zoom relatif dan geser pandang dalam satuan dunia SVG. */
+interface Camera {
+  zoom: number;
+  x: number;
+  y: number;
 }
+
+interface Layout {
+  /** Lebar dan tinggi lapisan dunia, piksel. */
+  vw: number;
+  vh: number;
+  /** Piksel layar per satuan dunia pada zoom = 1. */
+  base: number;
+  /** Pusat vertikal area yang terlihat (antara HUD dan dock), piksel. */
+  focusY: number;
+}
+
+const clampNumber = (value: number, min: number, max: number) =>
+  Math.min(max, Math.max(min, value));
+
+/** Skala dasar: seluruh denah muat di area yang terlihat pada zoom = 1. */
+function baseScaleFor(vw: number, vh: number, top: number, bottom: number): number {
+  const visibleHeight = Math.max(180, bottom - top);
+  return Math.max(
+    0.05,
+    Math.min(vw / (DESIGN_WIDTH * 0.95), visibleHeight / (DESIGN_HEIGHT * 0.72)),
+  );
+}
+
+/** Jaga kamera agar selalu berada di dalam bidang rumput (tidak ada area kosong). */
+function clampCamera(camera: Camera, layout: Layout): Camera {
+  const zoom = clampNumber(camera.zoom, MIN_ZOOM, MAX_ZOOM);
+  const scale = layout.base * zoom;
+  const viewW = layout.vw / scale;
+  const viewH = layout.vh / scale;
+  const span = WORLD_PAN_EXTENT * 2;
+  const minX = viewW >= span ? 0 : -WORLD_PAN_EXTENT + viewW / 2;
+  const maxX = viewW >= span ? 0 : WORLD_PAN_EXTENT - viewW / 2;
+  const minY = viewH >= span ? 0 : -WORLD_PAN_EXTENT + viewH / 2;
+  const maxY = viewH >= span ? 0 : WORLD_PAN_EXTENT - viewH / 2;
+  const focusOffset = (layout.vh / 2 - layout.focusY) / scale;
+  const centerX = clampNumber(WORLD_FOCUS.x + camera.x, minX, maxX);
+  const centerY = clampNumber(WORLD_FOCUS.y + camera.y + focusOffset, minY, maxY);
+  return {
+    zoom,
+    x: centerX - WORLD_FOCUS.x,
+    y: centerY - WORLD_FOCUS.y - focusOffset,
+  };
+}
+
+function prefersReducedMotion(): boolean {
+  if (typeof window === "undefined" || !window.matchMedia) return false;
+  return window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+}
+
+/**
+ * Kavling tetangga di luar kavling utama (x, y, warna atap).
+ * Dipakai agar dunia terlihat menyambung ketika kamera di-zoom out / digeser.
+ */
+const FAR_HOUSES: Array<readonly [number, number, string]> = [
+  [-420, 200, "#9E2A3B"],
+  [-420, 548, "#3F6E8C"],
+  [-960, 200, "#3F6E8C"],
+  [-960, 548, "#7A5230"],
+  [-1500, 200, "#7A5230"],
+  [-1500, 548, "#9E2A3B"],
+  [1340, 200, "#3F6E8C"],
+  [1340, 548, "#9E2A3B"],
+  [1880, 200, "#9E2A3B"],
+  [1880, 548, "#7A5230"],
+  [2420, 200, "#7A5230"],
+  [2420, 548, "#3F6E8C"],
+  // Deretan di seberang jalan atas (utara) agar dunia tetap berlanjut.
+  [-420, -420, "#3F6E8C"],
+  [-960, -420, "#9E2A3B"],
+  [-1500, -420, "#7A5230"],
+  [1340, -420, "#7A5230"],
+  [1880, -420, "#3F6E8C"],
+  [2420, -420, "#9E2A3B"],
+];
 
 export interface WorldSceneProps {
   /** Nilai 10 fitur dari form atau dock Sims. */
   values?: FeatureValues | Record<string, string | number>;
   /** Atribut kelas CSS pembungkus (misal untuk penataan ukuran). */
   className?: string;
+  /** Batas atas area yang terlihat (bawah HUD), piksel dari atas layar. */
+  focusTopPx?: number;
+  /** Batas bawah area yang terlihat (atas dock), piksel dari atas layar. */
+  focusBottomPx?: number;
 }
 
 /**
@@ -37,29 +130,181 @@ export interface WorldSceneProps {
  *
  * Penanda berlian hijau mengilap melayang di atas rumah.
  */
-export function WorldScene({ values = {}, className = "" }: WorldSceneProps) {
+export function WorldScene({
+  values = {},
+  className = "",
+  focusTopPx,
+  focusBottomPx,
+}: WorldSceneProps) {
   const titleId = useId();
   const descId = useId();
 
-  // 0. Kamera denah: zoom 0.75x–2.0x, pan saat diperbesar
+  // 0. Kamera denah: satu viewBox yang dianimasikan dengan requestAnimationFrame.
+  //    Zoom & geser jadi mulus (tanpa lompatan/terpotong) dan pola rumput ikut
+  //    membesar karena berada di dalam ruang koordinat SVG, bukan lapisan CSS.
+  const svgRef = useRef<SVGSVGElement>(null);
   const sceneRef = useRef<HTMLDivElement>(null);
-  const [camera, setCamera] = useState({ zoom: 1, x: 0, y: 0 });
-  const [interacting, setInteracting] = useState(false);
+  const layoutRef = useRef<Layout>({
+    vw: 1366,
+    vh: 768,
+    base: baseScaleFor(1366, 768, 56, 560),
+    focusY: 308,
+  });
+  const targetRef = useRef<Camera>({ zoom: 1, x: 0, y: 0 });
+  const currentRef = useRef<Camera>({ zoom: 1, x: 0, y: 0 });
+  const frameRef = useRef<number | null>(null);
+  const lastTsRef = useRef(0);
   const pointersRef = useRef(new Map<number, { x: number; y: number }>());
   const pinchRef = useRef<{ dist: number; zoom: number } | null>(null);
-  const panStartRef = useRef<{ x: number; y: number; panX: number; panY: number } | null>(null);
+  const panStartRef = useRef<{ x: number; y: number; camX: number; camY: number } | null>(
+    null,
+  );
 
-  const clampPan = useCallback((x: number, y: number, zoom: number) => {
-    if (zoom <= 1) return { x: 0, y: 0 };
-    const el = sceneRef.current;
-    if (!el) return { x, y };
-    const maxX = ((zoom - 1) * el.clientWidth) / 2;
-    const maxY = ((zoom - 1) * el.clientHeight) / 2;
-    return {
-      x: Math.max(-maxX, Math.min(maxX, x)),
-      y: Math.max(-maxY, Math.min(maxY, y)),
-    };
+  const [zoomLabel, setZoomLabel] = useState(1);
+  const [dragging, setDragging] = useState(false);
+
+  /** Tulis kamera saat ini ke viewBox SVG tanpa memicu re-render React. */
+  const paintCamera = useCallback(() => {
+    const svg = svgRef.current;
+    if (!svg) return;
+    const { vw, vh, base, focusY } = layoutRef.current;
+    const camera = currentRef.current;
+    const scale = base * camera.zoom;
+    const viewW = vw / scale;
+    const viewH = vh / scale;
+    const centerX = WORLD_FOCUS.x + camera.x;
+    const centerY = WORLD_FOCUS.y + camera.y + (vh / 2 - focusY) / scale;
+    svg.setAttribute(
+      "viewBox",
+      `${(centerX - viewW / 2).toFixed(2)} ${(centerY - viewH / 2).toFixed(2)} ${viewW.toFixed(
+        2,
+      )} ${viewH.toFixed(2)}`,
+    );
   }, []);
+
+  /** Animasi eksponensial: mulus, bebas frame-rate, dan berhenti sendiri. */
+  const animateCamera = useCallback(() => {
+    if (frameRef.current !== null) return;
+    lastTsRef.current = 0;
+
+    const step = (timestamp: number) => {
+      const previous = lastTsRef.current || timestamp;
+      const delta = Math.min(64, Math.max(1, timestamp - previous));
+      lastTsRef.current = timestamp;
+
+      const current = currentRef.current;
+      const target = targetRef.current;
+      const ease = 1 - Math.exp(-delta / CAMERA_EASE_MS);
+      current.zoom += (target.zoom - current.zoom) * ease;
+      current.x += (target.x - current.x) * ease;
+      current.y += (target.y - current.y) * ease;
+
+      const settled =
+        Math.abs(target.zoom - current.zoom) < 0.0008 &&
+        Math.abs(target.x - current.x) < 0.15 &&
+        Math.abs(target.y - current.y) < 0.15;
+
+      if (settled) {
+        current.zoom = target.zoom;
+        current.x = target.x;
+        current.y = target.y;
+      }
+
+      paintCamera();
+
+      if (settled) {
+        frameRef.current = null;
+        setZoomLabel(target.zoom);
+        return;
+      }
+      frameRef.current = requestAnimationFrame(step);
+    };
+
+    frameRef.current = requestAnimationFrame(step);
+  }, [paintCamera]);
+
+  /** Ubah zoom; bila ada anchor, titik di bawah kursor tetap di tempatnya. */
+  const zoomTo = useCallback(
+    (nextZoomRaw: number, anchorX?: number, anchorY?: number, instant = false) => {
+      const layout = layoutRef.current;
+      const target = targetRef.current;
+      const nextZoom = clampNumber(nextZoomRaw, MIN_ZOOM, MAX_ZOOM);
+      if (Math.abs(nextZoom - target.zoom) < 1e-4) return;
+
+      let next: Camera;
+      if (anchorX === undefined || anchorY === undefined) {
+        next = { ...target, zoom: nextZoom };
+      } else {
+        const scaleFrom = layout.base * target.zoom;
+        const scaleTo = layout.base * nextZoom;
+        const viewX = WORLD_FOCUS.x + target.x - layout.vw / (2 * scaleFrom);
+        const viewY =
+          WORLD_FOCUS.y +
+          target.y +
+          (layout.vh / 2 - layout.focusY) / scaleFrom -
+          layout.vh / (2 * scaleFrom);
+        const worldX = viewX + anchorX / scaleFrom;
+        const worldY = viewY + anchorY / scaleFrom;
+        const centerX = worldX + (layout.vw / 2 - anchorX) / scaleTo;
+        const centerY = worldY + (layout.vh / 2 - anchorY) / scaleTo;
+        next = {
+          zoom: nextZoom,
+          x: centerX - WORLD_FOCUS.x,
+          y: centerY - WORLD_FOCUS.y - (layout.vh / 2 - layout.focusY) / scaleTo,
+        };
+      }
+
+      targetRef.current = clampCamera(next, layout);
+
+      if (instant || prefersReducedMotion()) {
+        currentRef.current = { ...targetRef.current };
+        paintCamera();
+        setZoomLabel(targetRef.current.zoom);
+        return;
+      }
+      animateCamera();
+    },
+    [animateCamera, paintCamera],
+  );
+
+  /** Ukur layar dan area yang terlihat, lalu hitung ulang skala dasar. */
+  const measureLayout = useCallback(() => {
+    const element = sceneRef.current;
+    if (!element) return;
+    const vw = element.clientWidth || window.innerWidth;
+    const vh = element.clientHeight || window.innerHeight;
+    const top = focusTopPx ?? 0;
+    const bottom = focusBottomPx ?? vh;
+    layoutRef.current = {
+      vw,
+      vh,
+      base: baseScaleFor(vw, vh, top, bottom),
+      focusY: (clampNumber(top, 0, vh) + clampNumber(bottom, 0, vh)) / 2,
+    };
+    targetRef.current = clampCamera(targetRef.current, layoutRef.current);
+    currentRef.current = clampCamera(currentRef.current, layoutRef.current);
+    paintCamera();
+  }, [focusBottomPx, focusTopPx, paintCamera]);
+
+  useEffect(() => {
+    measureLayout();
+    const element = sceneRef.current;
+    const observer = element && typeof ResizeObserver !== "undefined" ? new ResizeObserver(measureLayout) : null;
+    if (element && observer) observer.observe(element);
+    window.addEventListener("resize", measureLayout);
+    return () => {
+      observer?.disconnect();
+      window.removeEventListener("resize", measureLayout);
+    };
+  }, [measureLayout]);
+
+  useEffect(
+    () => () => {
+      if (frameRef.current !== null) cancelAnimationFrame(frameRef.current);
+      frameRef.current = null;
+    },
+    [],
+  );
 
   // Zoom dengan scroll wheel (listener native agar preventDefault bekerja)
   useEffect(() => {
@@ -68,27 +313,22 @@ export function WorldScene({ values = {}, className = "" }: WorldSceneProps) {
 
     const handleWheel = (event: WheelEvent) => {
       event.preventDefault();
-      setCamera((prev) => {
-        const factor = event.deltaY < 0 ? 1.12 : 0.9;
-        const zoom = clampZoom(prev.zoom * factor);
-        const pan = clampPan(prev.x, prev.y, zoom);
-        return { zoom, ...pan };
-      });
+      const rect = el.getBoundingClientRect();
+      const factor = Math.exp(-event.deltaY * ZOOM_WHEEL_SENSITIVITY);
+      zoomTo(
+        targetRef.current.zoom * factor,
+        event.clientX - rect.left,
+        event.clientY - rect.top,
+      );
     };
 
     el.addEventListener("wheel", handleWheel, { passive: false });
     return () => el.removeEventListener("wheel", handleWheel);
-  }, [clampPan]);
+  }, [zoomTo]);
 
-  const zoomBy = (delta: number) => {
-    setCamera((prev) => {
-      const zoom = clampZoom(prev.zoom + delta);
-      const pan = clampPan(prev.x, prev.y, zoom);
-      return { zoom, ...pan };
-    });
-  };
-
-  const resetCamera = () => setCamera({ zoom: 1, x: 0, y: 0 });
+  const handleZoomIn = () => zoomTo(targetRef.current.zoom * ZOOM_BUTTON_FACTOR);
+  const handleZoomOut = () => zoomTo(targetRef.current.zoom / ZOOM_BUTTON_FACTOR);
+  const resetCamera = () => zoomTo(1);
 
   const handlePointerDown = (event: React.PointerEvent<HTMLDivElement>) => {
     if (event.pointerType === "mouse" && event.button !== 0) return;
@@ -97,17 +337,20 @@ export function WorldScene({ values = {}, className = "" }: WorldSceneProps) {
 
     if (pointersRef.current.size === 2) {
       const [a, b] = Array.from(pointersRef.current.values());
-      pinchRef.current = { dist: Math.hypot(a.x - b.x, a.y - b.y), zoom: camera.zoom };
+      pinchRef.current = {
+        dist: Math.hypot(a.x - b.x, a.y - b.y),
+        zoom: targetRef.current.zoom,
+      };
       panStartRef.current = null;
     } else if (pointersRef.current.size === 1) {
       panStartRef.current = {
         x: event.clientX,
         y: event.clientY,
-        panX: camera.x,
-        panY: camera.y,
+        camX: targetRef.current.x,
+        camY: targetRef.current.y,
       };
+      setDragging(true);
     }
-    setInteracting(true);
   };
 
   const handlePointerMove = (event: React.PointerEvent<HTMLDivElement>) => {
@@ -118,22 +361,32 @@ export function WorldScene({ values = {}, className = "" }: WorldSceneProps) {
 
     if (pointersRef.current.size === 2 && pinchRef.current) {
       const [a, b] = Array.from(pointersRef.current.values());
-      const distance = Math.hypot(a.x - b.x, a.y - b.y);
-      const zoom = clampZoom(pinchRef.current.zoom * (distance / Math.max(1, pinchRef.current.dist)));
-      setCamera((prev) => {
-        const pan = clampPan(prev.x, prev.y, zoom);
-        return { zoom, ...pan };
-      });
+      const distance = Math.max(1, Math.hypot(a.x - b.x, a.y - b.y));
+      const factor = distance / Math.max(1, pinchRef.current.dist);
+      pinchRef.current.dist = distance;
+      const rect = event.currentTarget.getBoundingClientRect();
+      zoomTo(
+        targetRef.current.zoom * factor,
+        (a.x + b.x) / 2 - rect.left,
+        (a.y + b.y) / 2 - rect.top,
+        true,
+      );
       return;
     }
 
-    if (pointersRef.current.size === 1 && panStartRef.current && camera.zoom > 1) {
-      const next = clampPan(
-        panStartRef.current.panX + (event.clientX - panStartRef.current.x),
-        panStartRef.current.panY + (event.clientY - panStartRef.current.y),
-        camera.zoom,
+    if (pointersRef.current.size === 1 && panStartRef.current) {
+      const scale = layoutRef.current.base * targetRef.current.zoom;
+      const next = clampCamera(
+        {
+          zoom: targetRef.current.zoom,
+          x: panStartRef.current.camX - (event.clientX - panStartRef.current.x) / scale,
+          y: panStartRef.current.camY - (event.clientY - panStartRef.current.y) / scale,
+        },
+        layoutRef.current,
       );
-      setCamera((prev) => ({ ...prev, x: next.x, y: next.y }));
+      targetRef.current = next;
+      currentRef.current = { ...next };
+      paintCamera();
     }
   };
 
@@ -144,10 +397,15 @@ export function WorldScene({ values = {}, className = "" }: WorldSceneProps) {
 
     if (pointersRef.current.size === 0) {
       panStartRef.current = null;
-      setInteracting(false);
+      setDragging(false);
     } else if (pointersRef.current.size === 1) {
       const [a] = Array.from(pointersRef.current.values());
-      panStartRef.current = { x: a.x, y: a.y, panX: camera.x, panY: camera.y };
+      panStartRef.current = {
+        x: a.x,
+        y: a.y,
+        camX: targetRef.current.x,
+        camY: targetRef.current.y,
+      };
     }
   };
 
@@ -211,17 +469,11 @@ export function WorldScene({ values = {}, className = "" }: WorldSceneProps) {
   const markerY = houseY + Math.round(houseH * 0.34);
 
   return (
-    <div
-      className={`relative w-full h-full select-none overflow-hidden bg-[#589C34] ${className}`}
-      style={{
-        backgroundImage: "repeating-conic-gradient(#589C34 0% 25%, #5FA63A 0% 50%)",
-        backgroundSize: "32px 32px",
-      }}
-    >
+    <div className={`relative h-full w-full select-none overflow-hidden ${className}`}>
       <div
         ref={sceneRef}
         className={`absolute inset-0 overflow-hidden ${
-          camera.zoom > 1 ? "cursor-grab active:cursor-grabbing" : ""
+          dragging ? "cursor-grabbing" : "cursor-grab"
         }`}
         style={{ touchAction: "none" }}
         onPointerDown={handlePointerDown}
@@ -230,15 +482,13 @@ export function WorldScene({ values = {}, className = "" }: WorldSceneProps) {
         onPointerCancel={handlePointerEnd}
       >
         <svg
+          ref={svgRef}
           role="img"
           aria-labelledby={`${titleId} ${descId}`}
           viewBox="0 0 1200 820"
           preserveAspectRatio="xMidYMid slice"
-          className="h-full w-full origin-center will-change-transform"
-          style={{
-            transform: `translate3d(${camera.x}px, ${camera.y}px, 0) scale(${camera.zoom})`,
-            transition: interacting ? "none" : "transform 140ms ease-out",
-          }}
+          className="h-full w-full"
+          style={{ overflow: "visible" }}
         >
         <title id={titleId}>Denah rumah interaktif Ames, Iowa</title>
         <desc id={descId}>
@@ -248,11 +498,30 @@ export function WorldScene({ values = {}, className = "" }: WorldSceneProps) {
         </desc>
 
         <defs>
-          {/* Rumput kotak-kotak cerah */}
-          <pattern id="grassPattern" width="32" height="32" patternUnits="userSpaceOnUse">
-            <rect width="32" height="32" fill="#589C34" />
-            <rect x="0" y="0" width="16" height="16" fill="#5FA63A" opacity="0.75" />
-            <rect x="16" y="16" width="16" height="16" fill="#5FA63A" opacity="0.75" />
+          {/* Rumput kotak-kotak cerah — ukuran & warna dari lib/world-constants.ts */}
+          <pattern
+            id="grassPattern"
+            width={GRASS_TILE}
+            height={GRASS_TILE}
+            patternUnits="userSpaceOnUse"
+          >
+            <rect width={GRASS_TILE} height={GRASS_TILE} fill={GRASS_BASE} />
+            <rect
+              x={0}
+              y={0}
+              width={GRASS_TILE / 2}
+              height={GRASS_TILE / 2}
+              fill={GRASS_ALT}
+              opacity={GRASS_ALT_OPACITY}
+            />
+            <rect
+              x={GRASS_TILE / 2}
+              y={GRASS_TILE / 2}
+              width={GRASS_TILE / 2}
+              height={GRASS_TILE / 2}
+              fill={GRASS_ALT}
+              opacity={GRASS_ALT_OPACITY}
+            />
           </pattern>
 
           {/* Aspal jalan */}
@@ -315,21 +584,57 @@ export function WorldScene({ values = {}, className = "" }: WorldSceneProps) {
             A. LINGKUNGAN: RUMPUT, JALAN, TROTOAR, TETANGGA
             ======================================================== */}
         <g id="environment">
-          <rect width="1200" height="820" fill="url(#grassPattern)" />
+          {/* Rumput catur: satu pola `userSpaceOnUse` digambar pada persegi raksasa
+              di koordinat dunia. Karena polanya berada di ruang SVG, petak ikut
+              bergeser dan membesar bersama kamera — tanpa sambungan putus dan
+              tanpa tepi peta. */}
+          <rect
+            x={-WORLD_PAINT_EXTENT}
+            y={-WORLD_PAINT_EXTENT}
+            width={WORLD_PAINT_EXTENT * 2}
+            height={WORLD_PAINT_EXTENT * 2}
+            fill="url(#grassPattern)"
+          />
 
-          {/* Jalan vertikal kiri + horizontal atas + jalan kanan */}
-          <rect x="0" y="0" width="215" height="820" fill="url(#asphalt)" />
-          <rect x="0" y="0" width="1200" height="112" fill="url(#asphalt)" />
-          <rect x="1000" y="0" width="200" height="820" fill="url(#asphalt)" />
+          {/* Jalan vertikal kiri + horizontal atas + jalan kanan.
+              Lebarnya TETAP (215 / 112 / 200 satuan dunia) dan hanya panjangnya
+              yang diperpanjang melewati batas pandang, sehingga tidak ada tepi
+              tajam saat zoom-out — tetapi juga tidak menjadi lautan aspal. */}
+          <rect
+            x={0}
+            y={-WORLD_PAINT_EXTENT}
+            width={215}
+            height={WORLD_PAINT_EXTENT * 2}
+            fill="url(#asphalt)"
+          />
+          <rect
+            x={-WORLD_PAINT_EXTENT}
+            y={0}
+            width={WORLD_PAINT_EXTENT * 2}
+            height={112}
+            fill="url(#asphalt)"
+          />
+          <rect
+            x={1000}
+            y={-WORLD_PAINT_EXTENT}
+            width={200}
+            height={WORLD_PAINT_EXTENT * 2}
+            fill="url(#asphalt)"
+          />
 
-          {/* Trotoar */}
-          <rect x="215" y="112" width="28" height="708" fill="url(#sidewalk)" stroke="#8C9398" strokeWidth="2" />
-          <rect x="215" y="112" width="757" height="24" fill="url(#sidewalk)" stroke="#8C9398" strokeWidth="2" />
-          <rect x="972" y="136" width="28" height="684" fill="url(#sidewalk)" stroke="#8C9398" strokeWidth="2" />
+          {/* Trotoar sisi dalam (antara jalan dan kavling utama) */}
+          <rect x={215} y={112} width={28} height={WORLD_PAINT_EXTENT} fill="url(#sidewalk)" stroke="#8C9398" strokeWidth="2" />
+          <rect x={215} y={112} width={757} height={24} fill="url(#sidewalk)" stroke="#8C9398" strokeWidth="2" />
+          <rect x={972} y={136} width={28} height={WORLD_PAINT_EXTENT} fill="url(#sidewalk)" stroke="#8C9398" strokeWidth="2" />
+
+          {/* Trotoar sisi luar supaya tepi jalan di luar peta terlihat wajar */}
+          <rect x={-28} y={-WORLD_PAINT_EXTENT} width={28} height={WORLD_PAINT_EXTENT * 2} fill="url(#sidewalk)" stroke="#8C9398" strokeWidth="2" />
+          <rect x={-WORLD_PAINT_EXTENT} y={-24} width={WORLD_PAINT_EXTENT * 2} height={24} fill="url(#sidewalk)" stroke="#8C9398" strokeWidth="2" />
+          <rect x={1200} y={-WORLD_PAINT_EXTENT} width={28} height={WORLD_PAINT_EXTENT * 2} fill="url(#sidewalk)" stroke="#8C9398" strokeWidth="2" />
 
           {/* Marka jalan kuning putus-putus */}
-          <line x1="107" y1="150" x2="107" y2="820" stroke="#EAB308" strokeWidth="4" strokeDasharray="20,16" />
-          <line x1="250" y1="56" x2="960" y2="56" stroke="#EAB308" strokeWidth="4" strokeDasharray="20,16" />
+          <line x1={107} y1={-WORLD_PAINT_EXTENT} x2={107} y2={WORLD_PAINT_EXTENT} stroke="#EAB308" strokeWidth="4" strokeDasharray="20,16" />
+          <line x1={-WORLD_PAINT_EXTENT} y1={56} x2={WORLD_PAINT_EXTENT} y2={56} stroke="#EAB308" strokeWidth="4" strokeDasharray="20,16" />
 
           {/* Zebra cross putih di simpang kiri */}
           <g fill="#E2E8F0" opacity="0.92">
@@ -384,6 +689,59 @@ export function WorldScene({ values = {}, className = "" }: WorldSceneProps) {
             <g key={`street-tree-${i}`} filter="url(#objShadow)">
               <circle cx={cx} cy={cy} r="22" fill="#2E7D32" />
               <circle cx={cx - 4} cy={cy - 4} r="14" fill="#43A047" />
+            </g>
+          ))}
+
+          {/* Deretan pohon jauh di sepanjang kedua jalan: tidak memakai filter
+              agar tetap ringan saat kamera bergerak. */}
+          {Array.from({ length: 14 }).map((_, i) => {
+            const y = -600 + i * 380;
+            return (
+              <g key={`far-tree-l-${i}`}>
+                <circle cx={258} cy={y} r={20} fill="#2E7D32" />
+                <circle cx={254} cy={y - 4} r={13} fill="#43A047" />
+              </g>
+            );
+          })}
+          {Array.from({ length: 14 }).map((_, i) => {
+            const y = -600 + i * 380;
+            return (
+              <g key={`far-tree-r-${i}`}>
+                <circle cx={1044} cy={y} r={20} fill="#2E7D32" />
+                <circle cx={1040} cy={y - 4} r={13} fill="#43A047" />
+              </g>
+            );
+          })}
+
+          {/* Kavling tetangga di luar kavling utama. Saat di-zoom out atau digeser,
+              dunia tetap terlihat seperti lingkungan yang berlanjut, bukan peta
+              yang berhenti di tepi. */}
+          {FAR_HOUSES.map(([x, y, roof], i) => (
+            <g key={`far-house-${i}`} transform={`translate(${x}, ${y})`}>
+              <rect
+                x={-32}
+                y={-32}
+                width={324}
+                height={264}
+                rx={12}
+                fill="none"
+                stroke="#4E8C2F"
+                strokeWidth={3}
+                opacity={0.7}
+              />
+              <rect
+                x={0}
+                y={0}
+                width={260}
+                height={200}
+                rx={6}
+                fill="#E7E2D8"
+                stroke="#A7AFB5"
+                strokeWidth={3}
+              />
+              <rect x={14} y={14} width={232} height={172} fill={roof} />
+              <rect x={14} y={14} width={232} height={172} fill="none" stroke="#8C9398" strokeWidth={1.5} />
+              <rect x={104} y={186} width={52} height={30} fill="url(#sidewalk)" />
             </g>
           ))}
         </g>
@@ -1065,11 +1423,19 @@ export function WorldScene({ values = {}, className = "" }: WorldSceneProps) {
       </svg>
       </div>
 
-      {/* Kontrol zoom & reset kamera */}
-      <div className="absolute right-2.5 bottom-2.5 z-20 flex flex-col items-center gap-1">
+      {/* Kontrol zoom & reset kamera — dinaikkan agar tidak tertutup dock */}
+      <div
+        className="absolute right-2.5 z-20 flex flex-col items-center gap-1"
+        style={{
+          bottom:
+            focusBottomPx !== undefined
+              ? `calc(100dvh - ${focusBottomPx}px + 0.625rem)`
+              : "0.625rem",
+        }}
+      >
         <button
           type="button"
-          onClick={() => zoomBy(ZOOM_STEP)}
+          onClick={handleZoomIn}
           className="sims-zoom-btn"
           aria-label="Perbesar denah"
           title="Perbesar denah"
@@ -1078,7 +1444,7 @@ export function WorldScene({ values = {}, className = "" }: WorldSceneProps) {
         </button>
         <button
           type="button"
-          onClick={() => zoomBy(-ZOOM_STEP)}
+          onClick={handleZoomOut}
           className="sims-zoom-btn"
           aria-label="Perkecil denah"
           title="Perkecil denah"
@@ -1089,10 +1455,10 @@ export function WorldScene({ values = {}, className = "" }: WorldSceneProps) {
           type="button"
           onClick={resetCamera}
           className="sims-zoom-btn reset"
-          aria-label={`Reset zoom ke 100% dan posisi tengah (sekarang ${Math.round(camera.zoom * 100)}%)`}
+          aria-label={`Reset zoom ke 100% dan posisi tengah (sekarang ${Math.round(zoomLabel * 100)}%)`}
           title="Reset zoom & posisi ke tengah"
         >
-          100%
+          {Math.round(zoomLabel * 100)}%
         </button>
       </div>
     </div>

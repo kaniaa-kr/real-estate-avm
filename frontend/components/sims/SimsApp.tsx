@@ -9,7 +9,7 @@ import { HudBar } from "@/components/sims/HudBar";
 import { QualitySelector } from "@/components/sims/QualitySelector";
 import { SavedScenarios } from "@/components/sims/SavedScenarios";
 import { Toast } from "@/components/sims/Toast";
-import { WorldScene } from "@/components/sims/WorldScene";
+import { WorldViewport } from "@/components/sims/WorldViewport";
 import { DISCLAIMER_TEXT } from "@/lib/disclaimer";
 import { featuresConfig } from "@/lib/features";
 import { PRESETS, type Preset } from "@/lib/presets";
@@ -26,6 +26,37 @@ import { type FeatureValues, initialValues } from "@/lib/validation";
 
 export function SimsApp() {
   const { phase, warming, retry: retryServer } = useServerStatus();
+
+  // 0. Ukur area yang terlihat (antara HUD dan dock) supaya denah dipusatkan
+  //    di sana, bukan di tengah layar penuh.
+  const topBandRef = useRef<HTMLDivElement>(null);
+  const dockRef = useRef<HTMLElement>(null);
+  const [visibleBand, setVisibleBand] = useState<{ top: number; bottom: number } | null>(
+    null,
+  );
+
+  useEffect(() => {
+    const measure = () => {
+      const top = topBandRef.current?.getBoundingClientRect().bottom;
+      const bottom = dockRef.current?.getBoundingClientRect().top;
+      if (top === undefined || bottom === undefined) return;
+      setVisibleBand((prev) =>
+        prev && Math.abs(prev.top - top) < 0.5 && Math.abs(prev.bottom - bottom) < 0.5
+          ? prev
+          : { top, bottom },
+      );
+    };
+
+    measure();
+    const observer = typeof ResizeObserver !== "undefined" ? new ResizeObserver(measure) : null;
+    if (observer && topBandRef.current) observer.observe(topBandRef.current);
+    if (observer && dockRef.current) observer.observe(dockRef.current);
+    window.addEventListener("resize", measure);
+    return () => {
+      observer?.disconnect();
+      window.removeEventListener("resize", measure);
+    };
+  }, []);
 
   // 1. Sumber kebenaran state 10 fitur
   const [values, setValues] = useState<FeatureValues>(() =>
@@ -129,60 +160,72 @@ export function SimsApp() {
   }, [showToast]);
 
   return (
-    <div className="relative w-full h-dvh overflow-hidden overscroll-none flex flex-col justify-between select-none sims-font-body bg-[#589C34] text-slate-800">
+    <div className="relative h-dvh w-full overflow-hidden overscroll-none select-none sims-font-body text-slate-800">
       {/* ========================================================
-          A. BANNER SERVER WARM-UP (COLD START)
+          A. DUNIA PENUH LAYAR — lapisan paling bawah (z-0)
           ======================================================== */}
-      {phase !== "ready" && (
-        <div
-          role="alert"
-          aria-live="polite"
-          className={`w-full py-0.5 px-2 sm:px-3 text-center text-[10px] sm:text-[11px] font-bold flex items-center justify-center gap-1.5 z-40 border-b-2 border-white ${
-            phase === "loading"
-              ? "bg-amber-200 text-amber-950"
-              : "bg-rose-200 text-rose-950"
-          }`}
-        >
-          {phase === "loading" ? (
-            <>
-              <span className="w-2 h-2 shrink-0 rounded-full bg-amber-600 animate-ping" />
-              <span className="truncate">
-                {warming ? "Memuat model ML…" : "Server bangun (30–60 dtk)…"}
-              </span>
-            </>
-          ) : (
-            <>
-              <span className="truncate">⚠️ Server belum terhubung.</span>
-              <button
-                type="button"
-                onClick={retryServer}
-                className="shrink-0 underline font-extrabold hover:opacity-80"
-              >
-                Coba lagi
-              </button>
-            </>
-          )}
-        </div>
-      )}
-
-      {/* ========================================================
-          B. TOP HUD BAR
-          ======================================================== */}
-      <HudBar
-        predictedPrice={result?.predicted_price}
-        priceRange={result?.price_range}
-        grLivArea={Number(values.GrLivArea || 1500)}
-        modelInfo={modelInfo}
-        isStale={isStale}
-        isLoading={status === "loading"}
-        onOpenModelInfo={() => setActiveModal("model-info")}
+      <WorldViewport
+        values={values}
+        focusTopPx={visibleBand?.top}
+        focusBottomPx={visibleBand?.bottom}
       />
 
       {/* ========================================================
-          C. DUNIA: DENAH, TOMBOL MELAYANG, SELECTOR KUALITAS
+          B. OVERLAY TRANSFARAN — HUD, denah, kontrol, dock
+          Wadah ini pointer-events-none supaya dunia di belakangnya tetap bisa
+          digeser/di-zoom; hanya kontrol nyata yang menangkap klik.
           ======================================================== */}
-      <main className="relative flex-1 w-full min-h-0 overflow-hidden">
-        <WorldScene values={values} className="w-full h-full" />
+      <div className="pointer-events-none absolute inset-0 z-10 flex flex-col">
+        <div ref={topBandRef} className="w-full shrink-0">
+          {/* BANNER SERVER WARM-UP (COLD START) */}
+          {phase !== "ready" && (
+            <div
+              role="alert"
+              aria-live="polite"
+              className={`pointer-events-auto w-full py-0.5 px-2 sm:px-3 text-center text-[10px] sm:text-[11px] font-bold flex items-center justify-center gap-1.5 border-b-2 border-white ${
+                phase === "loading"
+                  ? "bg-amber-200 text-amber-950"
+                  : "bg-rose-200 text-rose-950"
+              }`}
+            >
+              {phase === "loading" ? (
+                <>
+                  <span className="w-2 h-2 shrink-0 rounded-full bg-amber-600 animate-ping" />
+                  <span className="truncate">
+                    {warming ? "Memuat model ML…" : "Server bangun (30–60 dtk)…"}
+                  </span>
+                </>
+              ) : (
+                <>
+                  <span className="truncate">⚠️ Server belum terhubung.</span>
+                  <button
+                    type="button"
+                    onClick={retryServer}
+                    className="shrink-0 underline font-extrabold hover:opacity-80"
+                  >
+                    Coba lagi
+                  </button>
+                </>
+              )}
+            </div>
+          )}
+
+          {/* TOP HUD BAR */}
+          <HudBar
+            predictedPrice={result?.predicted_price}
+            priceRange={result?.price_range}
+            grLivArea={Number(values.GrLivArea || 1500)}
+            modelInfo={modelInfo}
+            isStale={isStale}
+            isLoading={status === "loading"}
+            onOpenModelInfo={() => setActiveModal("model-info")}
+          />
+        </div>
+
+        {/* ========================================================
+            C. KONTROL MELAYANG DI ATAS DUNIA
+            ======================================================== */}
+        <main className="pointer-events-none relative min-h-0 w-full flex-1 overflow-hidden">
 
         {/* Partikel selebrasi */}
         {showParticles && (
@@ -219,7 +262,7 @@ export function SimsApp() {
           onClick={handleSoundToggle}
           aria-label={soundOn ? "Matikan efek suara" : "Aktifkan efek suara"}
           title={soundOn ? "Suara aktif (klik untuk mematikan)" : "Suara bisu (klik untuk mengaktifkan)"}
-          className={`sims-btn-round absolute left-2.5 sm:left-4 top-2.5 sm:top-3 z-30 w-10 h-10 sm:w-12 sm:h-12 text-lg ${
+          className={`sims-btn-round pointer-events-auto absolute left-2.5 sm:left-4 top-2.5 sm:top-3 z-30 w-10 h-10 sm:w-12 sm:h-12 text-lg ${
             soundOn ? "sims-btn-green" : "sims-btn-silver"
           }`}
         >
@@ -227,7 +270,8 @@ export function SimsApp() {
         </button>
 
         {/* Preset, Analisis ML, Skenario — kanan atas */}
-        <div className="absolute right-2.5 sm:right-4 top-2.5 sm:top-3 z-30 flex items-center gap-2 sm:gap-2.5">
+        <div className="pointer-events-auto absolute right-2.5 sm:right-4 top-2.5 sm:top-3 z-30 flex items-center gap-2 sm:gap-2.5">
+
           <button
             type="button"
             onClick={() => {
@@ -266,16 +310,20 @@ export function SimsApp() {
           </button>
         </div>
 
-        {/* Selector kualitas (desktop kanan tengah, mobile kiri bawah) */}
-        <QualitySelector
-          value={Number(values.OverallQual || 6)}
-          error={fieldErrors.OverallQual}
-          onChange={(val) => handleFeatureChange("OverallQual", String(val))}
-        />
+        {/* Selector kualitas (desktop kanan tengah, mobile kiri bawah).
+            Dibungkus div transparan agar tetap bisa diklik meski overlay
+            induknya pointer-events-none. */}
+        <div className="pointer-events-auto">
+          <QualitySelector
+            value={Number(values.OverallQual || 6)}
+            error={fieldErrors.OverallQual}
+            onChange={(val) => handleFeatureChange("OverallQual", String(val))}
+          />
+        </div>
 
         {/* Tombol coba lagi */}
         {status === "error" && (
-          <div className="absolute top-16 sm:top-20 left-1/2 -translate-x-1/2 z-30">
+          <div className="pointer-events-auto absolute top-16 sm:top-20 left-1/2 -translate-x-1/2 z-30">
             <button
               type="button"
               onClick={retryPrediction}
@@ -286,12 +334,15 @@ export function SimsApp() {
             </button>
           </div>
         )}
-      </main>
+        </main>
 
       {/* ========================================================
           D. BOTTOM BUILD DOCK + DISCLAIMER
           ======================================================== */}
-      <footer className="w-full z-20 flex flex-col justify-end shrink-0">
+      <footer
+        ref={dockRef}
+        className="pointer-events-auto w-full z-20 flex flex-col justify-end shrink-0"
+      >
         <BuildDock
           values={values}
           fieldErrors={fieldErrors}
@@ -310,6 +361,7 @@ export function SimsApp() {
           </p>
         </div>
       </footer>
+      </div>
 
       {/* ========================================================
           E. TOAST

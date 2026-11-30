@@ -729,6 +729,19 @@ button:disabled {
 }
 
 /* --------------------------------------------------------------------------
+   World viewport penuh layar (Session A)
+   Lapisan paling bawah untuk denah. Sengaja TANPA warna latar: seluruh layar
+   harus ditutup pola catur rumput dari SVG, bukan blok hijau rata.
+   -------------------------------------------------------------------------- */
+.sims-world-viewport {
+  position: fixed;
+  inset: 0;
+  z-index: 0;
+  overflow: hidden;
+  background: transparent;
+}
+
+/* --------------------------------------------------------------------------
    Panel kaca biru cerah (toast & header modal)
    -------------------------------------------------------------------------- */
 .sims-glass {
