@@ -1,4 +1,7 @@
-FROM python:3.XX-slim
+# Alternatif deployment Docker. Jalur produksi proyek ini adalah dua project Vercel
+# (lihat DEPLOY.md); image ini belum diuji untuk produksi.
+# Versi Python disamakan dengan .python-version dan versi training.
+FROM python:3.13-slim
 
 ENV PYTHONUNBUFFERED=1
 WORKDIR /app
