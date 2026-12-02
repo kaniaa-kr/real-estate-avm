@@ -4,15 +4,15 @@
 
 - **Referensi:** `the_sims_property_predictor.html` (struktur utama: full-screen viewport, top HUD, vertical selector kanan, bottom build-mode dock, toast, modal) + `the_sims_property_predictor__1_.html` (judul "PREDIKSI PROPERTI", animasi rolling angka, efek partikel sukses, daftar skenario tersimpan).
 - **Styling:** Tiru palet warna, panel kaca biru, pil gelap HUD, tombol bulat mengilap, dan state kartu hijau dari referensi. Gunakan Tailwind & CSS proyek (tanpa CDN Tailwind/Font Awesome).
-- **Font & Ikon:** Muat `Fredoka` (judul/angka) & `Nunito` (teks) via `next/font/google` (fallback `next/font/local` di `public/fonts/` jika offline). Ikon pakai `lucide-react`.
+- **Font & Ikon:** Muat `Fredoka` (judul/angka) & `Nunito` (teks) via `next/font/google` (fallback `next/font/local` di `public/fonts/` jika offline). Ikon memakai SVG inline atau emoji; proyek tidak memakai `lucide-react` maupun pustaka ikon lain.
 - **Branding & Mata Uang:** Grafis buatan sendiri (SVG/CSS). Dilarang menyebut "The Sims"/"Plumbob" di teks UI (ganti "penanda hijau"). Mata uang pakai `$` (bukan `§`).
 
 ## 2. Kontrak Data & API (KERAS)
 
 - **Single Source of Truth:** Baca daftar 10 fitur, tipe, min/max, kategori, dan label dari `public/features.json` via `lib/features.ts`. Dilarang hardcode rentang/opsi atau menyalin rumus harga/ROI/R² palsu dari HTML referensi.
 - **10 Fitur Wajib (kirim sebagai `number`/string valid):** `OverallQual` (1-10), `GrLivArea`, `TotalBsmtSF`, `YearBuilt` (maks 2010), `Neighborhood` (25 kategori), `GarageCars` (0-4), `FullBath` (0-3), `KitchenQual` (`Po|Fa|TA|Gd|Ex`), `LotArea`, `Fireplaces` (0-3). Hapus fitur fiktif (kamar tidur, kolam renang, lantai, Rupiah, ROI).
-- **Endpoint & Env:** Ambil URL dari `NEXT_PUBLIC_API_URL` (tampilkan error jelas jika undefined, jangan fallback localhost diam-diam). Pakai ulang `lib/api.ts`, `lib/validation.ts`, `lib/features.ts`, `components/health-status.tsx`, `server-status-provider.tsx`. Jangan edit `components/FactorChart.tsx` dan jangan hapus `components/valuation-form.tsx`.
-- **Respons `/predict`:** `{ predicted_price, price_range: { low, high }, top_factors: [{ feature, impact_usd, direction }], explanation_method, model_version, disclaimer }`. Jika `explanation_method === "placeholder"`, tampilkan catatan `"Faktor penentu masih contoh (model uji)"`. Labeli `HouseAge` & `TotalSF` ke bahasa Indonesia.
+- **Endpoint & Env:** Ambil URL dari `NEXT_PUBLIC_API_URL` (tampilkan error jelas "API belum dikonfigurasi" jika kosong di produksi; fallback `http://localhost:8000` hanya saat `NODE_ENV === "development"`). Pakai ulang `lib/api.ts`, `lib/validation.ts`, `lib/features.ts`, dan `components/server-status-provider.tsx`. Halaman utama adalah `components/sims/SimsApp.tsx` (dirender oleh `app/page.tsx`). Jangan edit `components/FactorChart.tsx`. `components/valuation-form.tsx` dan `components/health-status.tsx` **tidak dipakai, dipertahankan** (tidak dirender halaman) dan tidak boleh dihapus.
+- **Respons `/predict`:** `{ predicted_price, price_range: { low, high }, top_factors: [{ feature, impact_usd, direction }], explanation_method, model_version, disclaimer }`. `explanation_method` diisi dari metode yang benar-benar dipakai model (`shap_tree` untuk model pohon seperti stub, `linear_coef` untuk v1/Ridge). Labeli `HouseAge` & `TotalSF` ke bahasa Indonesia.
 - **Respons `/model-info`:** Untuk badge R² & modal (algorithm, model_version, r2, rmsle, MAE jika ada). Tampilkan `"—"` jika null/0/tidak ada.
 - **Disclaimer:** Ekspor `DISCLAIMER_TEXT` dari `lib/disclaimer.ts`: `"Estimasi akademik berbasis data pasar Ames, Iowa (2006–2010). Tidak mencerminkan harga pasar saat ini."` — tampil permanen.
 
@@ -20,7 +20,7 @@
 
 - **Tab Dock:**
   - `LUAS & STRUKTUR`: `GrLivArea` (slider), `TotalBsmtSF` (slider), `LotArea` (slider), `FullBath` (stepper).
-  - `KUALITAS & USIA`: `KitchenQual` (5 kartu), `YearBuilt` (slider).
+  - `MATERIAL & TAHUN`: `KitchenQual` (5 kartu), `YearBuilt` (slider).
   - `LOKASI`: `Neighborhood` (25 kartu horizontal scroll, label dari `lib/neighborhoods.ts`).
   - `FASILITAS`: `GarageCars` (stepper), `Fireplaces` (stepper).
 - **Kanan Layar:** `OverallQual` (1-10) vertical selector + label skala (1=Sangat Buruk s.d. 10=Sangat Istimewa). Keyboard: `ArrowUp/Down`, `Home/End`.
