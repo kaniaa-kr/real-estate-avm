@@ -13,6 +13,7 @@ from fastapi.testclient import TestClient
 
 from api.main import app
 from src.config import FEATURES, MODEL_VERSION
+from src.explainer import detect_method
 
 NUMERIC = {n: s for n, s in FEATURES.items() if s["type"] in ("int", "float")}
 CATEGORICAL = {n: s for n, s in FEATURES.items() if s["type"] == "category"}
@@ -46,6 +47,7 @@ def any_model_client(request, monkeypatch):
     monkeypatch.setenv("META_PATH", str(meta_path))
     with TestClient(app) as test_client:
         assert test_client.get("/health").json()["model_loaded"] is True
+        test_client.model_variant = request.param
         yield test_client
 
 
@@ -173,27 +175,36 @@ def test_health_and_predict_report_same_model_version(any_model_client):
     assert any_model_client.post("/predict", json=valid_payload()).json()["model_version"] == any_model_client.get("/health").json()["model_version"]
 
 
-@pytest.mark.xfail(
-    reason="api/main.py::_build_top_factors masih PLACEHOLDER (nilai tetap). Akan lolos setelah memakai src.explainer.explain().",
-    strict=False,
-)
 def test_top_factors_depend_on_input(any_model_client):
-    """Faktor penentu harus berubah menurut input; jika tidak, itu bukan hasil penjelasan model."""
+    """Faktor penentu harus berubah menurut input; nilai tetap berarti bukan hasil penjelasan model."""
     a = any_model_client.post("/predict", json=valid_payload() | {"OverallQual": 2}).json()["top_factors"]
     b = any_model_client.post("/predict", json=valid_payload() | {"OverallQual": 10}).json()["top_factors"]
     assert a != b
 
 
-@pytest.mark.xfail(
-    reason="Placeholder: API melaporkan explanation_method asli padahal top_factors masih nilai tetap (lihat _build_top_factors).",
-    strict=False,
-)
+EXPECTED_EXPLANATION_METHOD = {"stub": "shap_tree", "v1": "linear_coef"}
+
+
 def test_explanation_method_is_honest(any_model_client):
-    body = any_model_client.post("/predict", json=valid_payload()).json()
-    if body["explanation_method"] == "placeholder":
-        pytest.skip("model stub mengaku placeholder, tidak ada klaim yang perlu dicek")
-    fixed = {("OverallQual", 24000), ("GrLivArea", 15000), ("Neighborhood", 8000), ("HouseAge", -4500), ("TotalSF", 3000)}
-    assert {(f["feature"], f["impact_usd"]) for f in body["top_factors"]} != fixed
+    """Response /predict dan /model-info harus sama dengan metode yang benar-benar dipakai model."""
+    variant = any_model_client.model_variant
+    expected = detect_method(any_model_client.app.state.model)
+    assert expected == EXPECTED_EXPLANATION_METHOD[variant]
+
+    predict_body = any_model_client.post("/predict", json=valid_payload()).json()
+    info_body = any_model_client.get("/model-info").json()
+    assert predict_body["explanation_method"] == expected
+    assert info_body["explanation_method"] == expected
+
+    # Faktor harus berasal dari explainer, bukan placeholder tetap dari Step 1.
+    fixed = {
+        ("OverallQual", 24000),
+        ("GrLivArea", 15000),
+        ("Neighborhood", 8000),
+        ("HouseAge", -4500),
+        ("TotalSF", 3000),
+    }
+    assert {(f["feature"], f["impact_usd"]) for f in predict_body["top_factors"]} != fixed
 
 
 @pytest.mark.parametrize("name", list(CATEGORICAL))

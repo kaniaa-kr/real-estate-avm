@@ -42,7 +42,7 @@ from api.schemas import (  # noqa: E402
 )
 from src.config import FEATURE_NAMES, MODEL_VERSION  # noqa: E402
 from src.evaluation import apply_interval  # noqa: E402
-from src.explainer import explain  # noqa: E402
+from src.explainer import detect_method, explain  # noqa: E402
 
 logger = logging.getLogger("avm.api")
 
@@ -92,6 +92,7 @@ async def lifespan(app: FastAPI):
     """Muat model dan metadata sekali saat startup."""
     app.state.model = None
     app.state.meta = None
+    app.state.explanation_method = None
 
     model_path = _resolve(os.getenv("MODEL_PATH", DEFAULT_MODEL_PATH))
     meta_path = _resolve(os.getenv("META_PATH", DEFAULT_META_PATH))
@@ -103,6 +104,17 @@ async def lifespan(app: FastAPI):
 
         app.state.meta = json.loads(meta_path.read_text(encoding="utf-8"))
         app.state.model = joblib.load(model_path)
+        # Metode penjelasan ditentukan dari model yang benar-benar dimuat, bukan
+        # dari meta. Untuk stub, meta masih menulis "placeholder" padahal
+        # explain() menjalankan SHAP untuk RandomForest.
+        app.state.explanation_method = detect_method(app.state.model)
+        meta_method = app.state.meta.get("explanation_method")
+        if meta_method != app.state.explanation_method:
+            logger.warning(
+                "explanation_method meta=%s tetapi metode model terdeteksi=%s",
+                meta_method,
+                app.state.explanation_method,
+            )
         _warn_on_version_mismatch(app.state.meta)
         logger.info("Model dimuat: %s", model_path)
     except Exception:
@@ -110,6 +122,7 @@ async def lifespan(app: FastAPI):
         logger.exception("Gagal memuat model dari %s / %s", model_path, meta_path)
         app.state.model = None
         app.state.meta = None
+        app.state.explanation_method = None
     yield
 
 
@@ -141,9 +154,10 @@ def _require_ready() -> tuple[Any, dict[str, Any]]:
 
 
 def _placeholder_factors() -> list[Factor]:
-    """Faktor contoh untuk model stub yang tidak punya `explain_background_`.
+    """Faktor contoh cadangan jika `explain()` gagal pada model tanpa background.
 
-    Hanya dipakai sebagai fallback Step 1; model v1 selalu memakai explainer asli.
+    Bukan hasil penjelasan model; hanya jaring pengaman agar bentuk response
+    tetap sesuai kontrak. Model stub dan v1 memakai explainer asli.
     """
     fake = [
         ("OverallQual", 24000),
@@ -162,15 +176,15 @@ def _build_top_factors(model: Any, row: pd.DataFrame) -> list[Factor]:
     """Hitung 5 faktor penentu harga dengan `src.explainer.explain()`.
 
     `explain()` memilih metode otomatis: SHAP untuk tree, kontribusi koefisien
-    untuk Ridge/Lasso, dan ablation sebagai cadangan. Model stub tidak punya
-    `explain_background_`, jadi placeholder hanya dipakai untuk stub.
+    untuk Ridge/Lasso, dan ablation sebagai cadangan. Placeholder hanya dipakai
+    jika `explain()` gagal pada model tanpa `explain_background_`.
     """
     try:
         return [Factor(**item) for item in explain(model, row, top_n=5)]
     except Exception:
         if getattr(model, "explain_background_", None) is None:
             logger.warning(
-                "Model tanpa explain_background_ (stub); memakai placeholder faktor."
+                "explain() gagal dan model tidak punya explain_background_; memakai placeholder faktor."
             )
             return _placeholder_factors()
         logger.exception("Gagal menghitung faktor penentu; top_factors dikosongkan.")
@@ -198,7 +212,7 @@ def model_info() -> ModelInfoResponse:
         features_used=meta["features_used"],
         metrics=meta["metrics"],
         interval=meta["interval"],
-        explanation_method=meta["explanation_method"],
+        explanation_method=app.state.explanation_method,
     )
 
 
@@ -227,7 +241,7 @@ def predict(payload: PredictRequest) -> PredictResponse:  # type: ignore[valid-t
             predicted_price=price,
             price_range=PriceRange(low=low_usd, high=high_usd),
             top_factors=_build_top_factors(model, row),
-            explanation_method=meta.get("explanation_method", "placeholder"),
+            explanation_method=app.state.explanation_method,
             model_version=meta.get("model_version", MODEL_VERSION),
             disclaimer=DISCLAIMER,
         )
