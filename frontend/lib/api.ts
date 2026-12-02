@@ -1,10 +1,24 @@
 /**
  * Akses API AVM. URL dibaca dari NEXT_PUBLIC_API_URL saat build.
- * Default hanya untuk pengembangan lokal; deploy wajib mengisi env ini.
+ * Fallback `http://localhost:8000` hanya untuk pengembangan lokal. Di produksi,
+ * URL wajib diisi; tanpa URL, request tidak dikirim dan jalur error yang ada
+ * menampilkan pesan "API belum dikonfigurasi".
  */
-export const API_URL = (
-  process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:8000"
-).replace(/\/+$/, "");
+function resolveApiUrl(): string {
+  const configured = process.env.NEXT_PUBLIC_API_URL?.trim();
+  if (configured) {
+    return configured.replace(/\/+$/, "");
+  }
+  if (process.env.NODE_ENV === "development") {
+    return "http://localhost:8000";
+  }
+  return "";
+}
+
+export const API_URL = resolveApiUrl();
+export const API_IS_CONFIGURED = API_URL !== "";
+export const API_NOT_CONFIGURED_MESSAGE =
+  "API belum dikonfigurasi. Set NEXT_PUBLIC_API_URL pada build/deploy.";
 
 export interface HealthResponse {
   status: string;
@@ -122,9 +136,17 @@ function messageForStatus(status: number): string {
   }
 }
 
+function requireApiUrl(): string {
+  if (!API_IS_CONFIGURED) {
+    throw new ApiError(API_NOT_CONFIGURED_MESSAGE, 0);
+  }
+  return API_URL;
+}
+
 /** GET /health — dipakai untuk indikator warm-up/cold start. */
 export async function fetchHealth(signal?: AbortSignal): Promise<HealthResponse> {
-  const response = await fetch(`${API_URL}/health`, {
+  const apiUrl = requireApiUrl();
+  const response = await fetch(`${apiUrl}/health`, {
     cache: "no-store",
     signal,
   });
@@ -143,10 +165,11 @@ export async function requestPrediction(
   payload: PredictPayload,
   signal?: AbortSignal,
 ): Promise<PredictResponse> {
+  const apiUrl = requireApiUrl();
   let response: Response;
 
   try {
-    response = await fetch(`${API_URL}/predict`, {
+    response = await fetch(`${apiUrl}/predict`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(payload),

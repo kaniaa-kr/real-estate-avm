@@ -5,7 +5,7 @@ import React, { useMemo, useState } from "react";
 import { ChoiceCard } from "@/components/sims/cards/ChoiceCard";
 import { SliderCard } from "@/components/sims/cards/SliderCard";
 import { StepperCard } from "@/components/sims/cards/StepperCard";
-import { featuresConfig } from "@/lib/features";
+import { type FeatureDefinition, featuresConfig } from "@/lib/features";
 import { NEIGHBORHOOD_OPTIONS } from "@/lib/neighborhoods";
 import { playClickSound } from "@/lib/sound";
 import type { FeatureValues, FieldErrors } from "@/lib/validation";
@@ -54,19 +54,44 @@ export function BuildDock({
     }
   };
 
-  const getFeat = (name: string) => {
-    return (
-      featMap.get(name) ?? {
-        name,
-        label: name,
-        type: "int" as const,
-        min: 0,
-        max: 100,
-        unit: "",
-        help: "",
-        default: 0,
-      }
-    );
+  const getFeature = (name: string): FeatureDefinition => {
+    const feature = featMap.get(name);
+    if (!feature) {
+      throw new Error(`features.json tidak memuat fitur "${name}".`);
+    }
+    return feature;
+  };
+
+  const numericFeature = (
+    name: string,
+  ): FeatureDefinition & { min: number; max: number } => {
+    const feature = getFeature(name);
+    if (
+      feature.type === "category" ||
+      feature.min === undefined ||
+      feature.max === undefined
+    ) {
+      throw new Error(
+        `Fitur "${name}" di features.json harus numerik dan punya min/max.`,
+      );
+    }
+    return feature as FeatureDefinition & { min: number; max: number };
+  };
+
+  const categoricalFeature = (
+    name: string,
+  ): FeatureDefinition & { categories: string[] } => {
+    const feature = getFeature(name);
+    if (
+      feature.type !== "category" ||
+      !feature.categories ||
+      feature.categories.length === 0
+    ) {
+      throw new Error(
+        `Fitur "${name}" di features.json harus kategori dan punya categories.`,
+      );
+    }
+    return feature as FeatureDefinition & { categories: string[] };
   };
 
   // Indikator titik merah per tab jika ada input tidak valid
@@ -82,23 +107,23 @@ export function BuildDock({
     };
   }, [fieldErrors]);
 
-  const fGrLivArea = getFeat("GrLivArea");
-  const fTotalBsmtSF = getFeat("TotalBsmtSF");
-  const fLotArea = getFeat("LotArea");
-  const fFullBath = getFeat("FullBath");
-  const fKitchenQual = getFeat("KitchenQual");
-  const fYearBuilt = getFeat("YearBuilt");
-  const fNeighborhood = getFeat("Neighborhood");
-  const fGarageCars = getFeat("GarageCars");
-  const fFireplaces = getFeat("Fireplaces");
+  const fGrLivArea = numericFeature("GrLivArea");
+  const fTotalBsmtSF = numericFeature("TotalBsmtSF");
+  const fLotArea = numericFeature("LotArea");
+  const fFullBath = numericFeature("FullBath");
+  const fKitchenQual = categoricalFeature("KitchenQual");
+  const fYearBuilt = numericFeature("YearBuilt");
+  const fNeighborhood = categoricalFeature("Neighborhood");
+  const fGarageCars = numericFeature("GarageCars");
+  const fFireplaces = numericFeature("Fireplaces");
 
   // Seluruh kategori dari features.json, dipertahankan urutannya (terendah → tertinggi).
-  const kitchenOptions = (fKitchenQual.categories ?? []).map((code) => ({
+  const kitchenOptions = fKitchenQual.categories.map((code) => ({
     value: code,
     label: KITCHEN_QUALITY_META[code]?.label ?? code,
     desc: KITCHEN_QUALITY_META[code]?.desc ?? "",
   }));
-  const kitchenOrder = (fKitchenQual.categories ?? []).join(" → ");
+  const kitchenOrder = fKitchenQual.categories.join(" → ");
 
   const yearBuiltValue = Number(values.YearBuilt ?? fYearBuilt.default);
   const houseAge = Math.max(0, featuresConfig.ref_year - yearBuiltValue);
@@ -153,8 +178,8 @@ export function BuildDock({
                   name="GrLivArea"
                   label={fGrLivArea.label}
                   value={Number(values.GrLivArea ?? fGrLivArea.default)}
-                  min={fGrLivArea.min ?? 334}
-                  max={fGrLivArea.max ?? 5642}
+                  min={fGrLivArea.min}
+                  max={fGrLivArea.max}
                   unit={fGrLivArea.unit}
                   help={fGrLivArea.help}
                   error={fieldErrors.GrLivArea}
@@ -166,8 +191,8 @@ export function BuildDock({
                   name="TotalBsmtSF"
                   label={fTotalBsmtSF.label}
                   value={Number(values.TotalBsmtSF ?? fTotalBsmtSF.default)}
-                  min={fTotalBsmtSF.min ?? 0}
-                  max={fTotalBsmtSF.max ?? 6110}
+                  min={fTotalBsmtSF.min}
+                  max={fTotalBsmtSF.max}
                   unit={fTotalBsmtSF.unit}
                   help={fTotalBsmtSF.help}
                   error={fieldErrors.TotalBsmtSF}
@@ -179,8 +204,8 @@ export function BuildDock({
                   name="LotArea"
                   label={fLotArea.label}
                   value={Number(values.LotArea ?? fLotArea.default)}
-                  min={fLotArea.min ?? 1300}
-                  max={fLotArea.max ?? 215245}
+                  min={fLotArea.min}
+                  max={fLotArea.max}
                   unit={fLotArea.unit}
                   help={fLotArea.help}
                   error={fieldErrors.LotArea}
@@ -192,8 +217,8 @@ export function BuildDock({
                   name="FullBath"
                   label={fFullBath.label}
                   value={Number(values.FullBath ?? fFullBath.default)}
-                  min={fFullBath.min ?? 0}
-                  max={fFullBath.max ?? 3}
+                  min={fFullBath.min}
+                  max={fFullBath.max}
                   unit={fFullBath.unit}
                   help={fFullBath.help}
                   error={fieldErrors.FullBath}
@@ -221,8 +246,8 @@ export function BuildDock({
                   name="YearBuilt"
                   label={`${fYearBuilt.label} (Konstruksi)`}
                   value={yearBuiltValue}
-                  min={fYearBuilt.min ?? 1872}
-                  max={fYearBuilt.max ?? 2010}
+                  min={fYearBuilt.min}
+                  max={fYearBuilt.max}
                   unit={fYearBuilt.unit}
                   groupThousands={false}
                   help={`Usia bangunan: ${houseAge} tahun (${featuresConfig.ref_year}). Makin baru umumnya makin bernilai.`}
@@ -259,8 +284,8 @@ export function BuildDock({
                   name="GarageCars"
                   label={fGarageCars.label}
                   value={Number(values.GarageCars ?? fGarageCars.default)}
-                  min={fGarageCars.min ?? 0}
-                  max={fGarageCars.max ?? 4}
+                  min={fGarageCars.min}
+                  max={fGarageCars.max}
                   unit={fGarageCars.unit}
                   help={fGarageCars.help}
                   error={fieldErrors.GarageCars}
@@ -272,8 +297,8 @@ export function BuildDock({
                   name="Fireplaces"
                   label={fFireplaces.label}
                   value={Number(values.Fireplaces ?? fFireplaces.default)}
-                  min={fFireplaces.min ?? 0}
-                  max={fFireplaces.max ?? 3}
+                  min={fFireplaces.min}
+                  max={fFireplaces.max}
                   unit={fFireplaces.unit}
                   help={fFireplaces.help}
                   error={fieldErrors.Fireplaces}
