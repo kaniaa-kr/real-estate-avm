@@ -1,4 +1,4 @@
-# PRD v1.2: Real Estate Automated Valuation Model (AVM) — Kelompok 4
+# PRD v1.3: Real Estate Automated Valuation Model (AVM) — Kelompok 4
 
 > Dokumen ini adalah **sumber kebenaran** untuk konteks produk, arsitektur, dan kontrak API.
 > Perubahan pada kontrak API atau daftar fitur HARUS diperbarui di dokumen ini terlebih dahulu (via Pull Request yang disetujui Role 1 dan Role 5), baru kemudian di kode.
@@ -11,7 +11,7 @@
 
 ## 2. Arsitektur Sistem (Decoupled ML)
 1. **Offline Training (`notebooks/` + `src/`):** EDA, cleaning, dan pelatihan Scikit-Learn `Pipeline` di Google Colab/Jupyter dengan modul bersama `src/`. Keluaran: `models/model_pipeline_v1.joblib` **dan** `models/model_meta_v1.json` (lihat Bagian 5).
-2. **Online Inference API (`api/`, FastAPI di Hugging Face Spaces / Render):** REST API *stateless*; memuat artefak sekali saat *startup* (`lifespan`). Lokasi artefak dibaca dari variabel lingkungan `MODEL_PATH` dan `META_PATH`.
+2. **Online Inference API (`api/`, FastAPI di Vercel):** REST API *stateless*; memuat artefak sekali saat *startup* (`lifespan`). Lokasi artefak dibaca dari variabel lingkungan `MODEL_PATH` dan `META_PATH`.
 3. **Frontend Web UI (`frontend/`, Next.js/React di Vercel):** Form 10 fitur dengan validasi klien (label/rentang dari `features.json`); menampilkan estimasi harga (USD), rentang prediksi, grafik faktor penentu, dan disclaimer.
 4. **Bonus (Opsional, Supabase PostgreSQL):** Hanya dikerjakan jika jalur 1–3 lulus uji end-to-end (lihat Bagian 10).
 
@@ -177,9 +177,9 @@ Invarian response: semua nilai harga bilangan bulat USD; `0 ≤ low ≤ predicte
 
 ## 9. Catatan Deployment
 - **Urutan:** deploy API dulu (CORS sementara `http://localhost:3000`) → deploy frontend ke Vercel (`NEXT_PUBLIC_API_URL` = URL API, *Root Directory* = `frontend`) → ubah `ALLOWED_ORIGINS` ke domain Vercel final → redeploy API.
-- **Hugging Face Spaces (SDK Docker):** README Space memakai *front matter* `sdk: docker` dan `app_port: 7860`. File > 10 MB (seperti `.joblib`) memerlukan Git LFS.
-- **Render (Docker):** port diberikan lewat variabel `PORT`; `Dockerfile` memakai `CMD uvicorn api.main:app --host 0.0.0.0 --port ${PORT:-7860}` (bentuk shell agar variabel terbaca). Free tier ±512 MB RAM dan mengalami *cold start*.
-- **Versi Python** di `Dockerfile` harus sama dengan Colab.
+- **Vercel (dua project):** backend memakai *Root Directory* `./` dengan `vercel.json` (`"framework": "fastapi"`) dan `pyproject.toml` khusus Vercel; frontend memakai *Root Directory* `frontend/` dengan `frontend/vercel.json` (`"framework": "nextjs"`). Detail langkah ada di `DEPLOY.md`.
+- **Batas ukuran fungsi Vercel:** `pyproject.toml` khusus Vercel sengaja tidak memuat `shap` (beserta `numba`/`llvmlite`) agar bundle tidak melewati batas fungsi 225 MB. Model produksi Ridge memakai `explanation_method = "linear_coef"`, sehingga `shap` tidak diimpor saat inference; `requirements.txt` tetap memuat `shap` untuk Colab/CI.
+- **Docker (alternatif):** `Dockerfile` tersedia sebagai alternatif deployment dan bukan jalur produksi yang diuji. Port dibaca dari `PORT` dengan default 7860. Versi Python di `Dockerfile` (`3.13`) sama dengan `.python-version` dan versi training.
 
 ## 10. Bonus: Supabase `prediction_logs` (Opsional)
 - Penulisan log dilakukan **oleh API (server-side)**, bukan langsung dari browser; kunci `service_role` hanya ada di variabel lingkungan server dan **tidak pernah** di kode/frontend/repo.
@@ -191,14 +191,23 @@ Invarian response: semua nilai harga bilangan bulat USD; `0 ≤ low ≤ predicte
 | Risiko | Mitigasi |
 | :--- | :--- |
 | `joblib.load` gagal (beda versi / class di notebook / `lambda`) | Versi dikunci (termasuk Python); transformer di `src/` tanpa `lambda`; peringatan versi saat startup; `test_artifact.py` di proses bersih |
-| Memori terbatas (±512 MB) | Batasi `n_estimators`/`max_depth`; `compress=3`; pertimbangkan HF Spaces; siapkan metode faktor cadangan tanpa SHAP |
-| File `.joblib` > 10 MB di Hugging Face Spaces | Gunakan Git LFS atau perkecil model |
+| Memori/batas fungsi terbatas | Batasi `n_estimators`/`max_depth`; `compress=3`; keluarkan paket berat dari `pyproject.toml` Vercel; siapkan metode faktor cadangan tanpa SHAP |
+| File `.joblib` besar di bundle | `compress=3` dan batasi kompleksitas model agar ukuran < 25 MB |
 | Cold start | UI memanggil `/health` saat halaman dibuka dan menampilkan status "memuat..."; siapkan rekaman demo cadangan |
 | Model 10 fitur lebih lemah | Dilaporkan terbuka terhadap benchmark fitur penuh |
 | Kualitas kode dari AI tools yang berbeda-beda | Aturan sama di `AGENTS.md`, cek otomatis di CI, template PR, dan review manusia |
 | Klaim bisnis berlebihan | Disclaimer di UI, laporan, slide |
 
-## 12. Riwayat Perubahan
+## 12. Deviasi dari Rencana Awal
+Bagian ini mencatat perbedaan antara rencana pada PRD v1.2 dan kondisi aktual repo. Isi hanya fakta yang dapat dibuktikan dari repo; alasan ditulis hanya jika memang tertulis di repo.
+
+1. **Deployment:** rencana awal menargetkan Hugging Face Spaces (SDK Docker) atau Render (Docker); kondisi aktual adalah **dua project Vercel** — backend dengan *Root Directory* `./` dan frontend dengan *Root Directory* `frontend/`. Bukti: `DEPLOY.md`, `vercel.json`, `frontend/vercel.json`, PR #23. Alasan: isi oleh tim.
+2. **Dependensi penjelasan:** rencana awal memakai `shap.TreeExplainer` untuk Random Forest; kondisi aktual `shap` dikeluarkan dari `pyproject.toml` khusus Vercel sehingga model produksi memakai **Ridge + `explanation_method = "linear_coef"`**. Alasan: batas ukuran fungsi Vercel — rantai `shap`/`numba`/`llvmlite` membuat bundle melewati batas 225 MB (`pyproject.toml`, `DEPLOY.md`, PR #23).
+3. **Model final:** rencana awal menyebut Random Forest sebagai model utama; kondisi aktual model final adalah **Ridge yang dipilih lewat CV Skenario 2**, bukan Random Forest. Bukti: `models/model_meta_v1.json`, `notebooks/03_modeling.ipynb`. Alasan: isi oleh tim.
+4. **Bonus Supabase:** rencana awal menyediakan Supabase `prediction_logs` sebagai bonus opsional; kondisi aktual **Supabase tidak dikerjakan**. Bukti: tidak ada kode/integrasi Supabase di repo. Alasan: isi oleh tim.
+
+## 13. Riwayat Perubahan
+- **v1.3:** Menambahkan Bagian 12 "Deviasi dari Rencana Awal" (dua project Vercel, `shap` dikeluarkan karena batas fungsi Vercel sehingga produksi memakai Ridge + `linear_coef`, model final Ridge via CV, Supabase tidak dikerjakan); menyelaraskan catatan deployment dan risiko dari HF Spaces/Render ke Vercel.
 - **v1.2:** Menyelaraskan dengan Modul Praktikum: timeline per Step; kriteria pemilihan 10 fitur; split di awal dan analisis hanya pada data latih; model dipilih via CV; `features.json` & `export_config.py`; artefak stub + meta; env `MODEL_PATH`/`META_PATH`; catatan deployment (urutan, HF LFS, `PORT`); risiko `lambda` dan kualitas kode AI.
 - **v1.1:** `src/config.py`; `model_meta_v1.json`; rentang prediksi OOF; agregasi SHAP; format error; CORS preview Vercel; stub; spesifikasi Supabase; target MAE.
 - **v1.0:** Versi awal.

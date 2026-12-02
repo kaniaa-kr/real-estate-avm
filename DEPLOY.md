@@ -155,7 +155,15 @@ Setelah domain frontend produksi diketahui:
 
 ---
 
-## 6. Troubleshooting
+## 6. Batasan yang diketahui
+
+- **Batas ukuran fungsi Vercel (225 MB):** bundle fungsi backend tidak boleh melebihi 225 MB. Karena itu `pyproject.toml` khusus Vercel tidak memuat `shap` (beserta `numba`/`llvmlite`); model produksi Ridge memakai `explanation_method = "linear_coef"`. `requirements.txt` tetap memuat `shap` untuk Colab/CI. Jika model tree + SHAP dibutuhkan di produksi, batas ini harus diuji ulang.
+- **Cold start:** request pertama setelah fungsi idle bisa lebih lambat karena Vercel memuat fungsi dan menyiapkan dependensi runtime. UI memanggil `GET /health` saat halaman dibuka dan menampilkan status "memuat...". Target `POST /predict` < 2 detik di PRD berlaku di luar cold start.
+- **Docker bukan jalur produksi:** `Dockerfile` hanya alternatif dan belum diuji untuk produksi; deployment aktual memakai dua project Vercel.
+
+---
+
+## 7. Troubleshooting
 
 | Gejala | Penyebab umum | Solusi |
 | :--- | :--- | :--- |
@@ -171,7 +179,7 @@ Setelah domain frontend produksi diketahui:
 
 ---
 
-## 7. Checklist sebelum demo
+## 8. Checklist sebelum demo
 
 - [ ] `GET /health` produksi → `model_loaded: true`
 - [ ] `GET /model-info` produksi → `200`

@@ -1,4 +1,4 @@
-# AGENTS.md — Pedoman Kerja AI Coding Assistant (v1.2)
+# AGENTS.md — Pedoman Kerja AI Coding Assistant (v1.3)
 
 Dokumen ini berisi aturan teknis ketat (*invariants*), struktur repositori, dan batas tanggung jawab tiap anggota tim. **AI Agent wajib membaca `PRD.md` lalu mematuhi seluruh aturan di bawah ini saat membuat atau mengubah kode, apa pun tool/LLM yang dipakai.** Jika sebuah permintaan bertentangan dengan `PRD.md` atau dokumen ini, agent harus memberi tahu pengguna alih-alih diam-diam melanggarnya.
 
@@ -8,11 +8,12 @@ real-estate-avm/
 ├── .github/
 │   ├── workflows/ci.yml          # Owner: Role 5 (cek notebook + pytest)
 │   └── pull_request_template.md  # Owner: Role 5 (checklist PR)
+├── docs/                         # Shared (audit & panduan proyek)
 ├── .gitignore                    # Owner: Role 1 (.venv, .env, __pycache__, .ipynb_checkpoints, node_modules, .next)
-├── .env.example                  # Owner: Role 5 (nama variabel saja: MODEL_PATH, META_PATH, ALLOWED_ORIGINS)
+├── .env.example                  # Owner: Role 5 (nama variabel saja: MODEL_PATH, META_PATH, ALLOWED_ORIGINS, ALLOWED_ORIGIN_REGEX, NEXT_PUBLIC_API_URL)
 ├── CLAUDE.md                     # Owner: Role 1 (satu baris: "@AGENTS.md")
 ├── GEMINI.md                     # Owner: Role 1 (opsional, satu baris: "@AGENTS.md", untuk Gemini CLI)
-├── Dockerfile                    # Owner: Role 5 (HF Spaces/Render; CMD memakai ${PORT:-7860})
+├── Dockerfile                    # Owner: Role 5 (alternatif Docker; CMD memakai ${PORT:-7860})
 ├── data/raw/train.csv            # Owner: Role 2 (data mentah, tidak diubah)
 ├── reports/
 │   ├── figures/                  # Owner: Role 2 (grafik 300 DPI)
@@ -24,6 +25,7 @@ real-estate-avm/
 ├── src/
 │   ├── __init__.py
 │   ├── config.py                 # Owner: Role 3 (isi fitur diputuskan Role 1): sumber kebenaran fitur
+│   ├── data.py                   # Owner: Role 3 (loader Ames: keep_default_na=False, na_values=["NA"])
 │   ├── features.py               # Owner: Role 3 (custom transformer)
 │   ├── preprocessing.py          # Owner: Role 3 (build_preprocessor)
 │   ├── evaluation.py             # Owner: Role 4 (metrik, kuantil residual OOF, rentang harga)
@@ -50,6 +52,7 @@ real-estate-avm/
 │   └── test_api.py               # Owner: Role 2 & 5
 ├── requirements.txt              # Owner: Role 3 (runtime/API, versi == dikunci)
 ├── requirements-dev.txt          # Owner: Role 3 (jupyter, matplotlib, seaborn, pytest, httpx)
+├── pyproject.toml                # Owner: Role 5 (manifest Vercel tanpa shap; requirements.txt tetap untuk Colab/CI)
 ├── PRD.md                        # Owner: Role 1
 └── AGENTS.md                     # Shared
 ```
@@ -121,9 +124,9 @@ real-estate-avm/
 - Cantumkan alat AI yang dipakai di template PR; periksa ketentuan dosen soal pelaporan penggunaan AI.
 
 ## 5. Alur Git & Ruleset GitHub
-- Alur per tugas: `git checkout main && git pull` → `git checkout -b roleX/nama-tugas` → commit → push → buka PR → minimal 1 reviewer → **Squash and merge**. Awalan commit: `feat`, `fix`, `data`, `docs`, `test`, `chore`.
-- Ruleset `main`: target **Default branch saja** (bukan "All branches"); *Require a pull request* (1 approval, dismiss stale approvals, require conversation resolution, merge method Squash); *Block force pushes*; *Restrict deletions*; *Require status checks* (job CI) diaktifkan setelah CI pernah berjalan. Jangan aktifkan *Restrict updates/creations*.
-- Role 1 mengaktifkan ruleset **setelah** push bootstrap pertama.
+- Alur per tugas: `git checkout main && git pull` → `git checkout -b roleX/nama-tugas` → commit → push → buka PR → **status check `test` hijau** → **Squash and merge**. Review tetap disarankan, tetapi **0 approval wajib**. Awalan commit: `feat`, `fix`, `data`, `docs`, `test`, `chore`.
+- Ruleset `ML`: target **Default branch saja** (bukan "All branches"); *Require a pull request* (**0 approval wajib**, dismiss stale approvals saat push, require conversation resolution, merge method **hanya Squash**); *Block force pushes*; *Restrict deletions*; *Require status checks* dengan konteks wajib **`test`**. Jangan aktifkan *Restrict updates/creations*.
+- Role 1 mengaktifkan ruleset **setelah** push bootstrap pertama; ruleset `ML` sudah aktif di `main`.
 - Urutan merge Step 1: Role 1 → Role 3 → Role 4 → Role 5 (Role 2 paralel).
 - Jangan commit output notebook yang membengkak (bersihkan gambar berat sebelum commit).
 
