@@ -5,8 +5,10 @@ import joblib
 import numpy as np
 import pandas as pd
 import pytest
+from sklearn.model_selection import train_test_split
 
-from src.config import FEATURE_NAMES, REF_YEAR
+from src.config import FEATURE_NAMES, RANDOM_STATE, REF_YEAR, TARGET, TEST_SIZE
+from src.data import load_ames_raw
 from src.features import HouseFeatureEngineer
 from src.preprocessing import build_preprocessor
 
@@ -111,12 +113,46 @@ def test_ui10_joblib_roundtrip(tmp_path: Path) -> None:
     assert list(loaded_pipe.get_feature_names_out()) == list(pipe.get_feature_names_out())
 
 
+def test_load_ames_raw_has_expected_shape() -> None:
+    df = load_ames_raw()
+
+    assert df.shape == (1460, 81)
+    assert "Id" in df.columns
+    assert "SalePrice" in df.columns
+
+
+def test_load_ames_raw_preserves_none_masvnrtype() -> None:
+    df = load_ames_raw()
+
+    none_count = int((df["MasVnrType"] == "None").sum())
+    missing_count = int(df["MasVnrType"].isna().sum())
+
+    # Pembacaan default pandas menghasilkan none_count == 0 dan 872 NaN.
+    assert none_count == 864
+    assert missing_count == 8
+
+
+def test_full_preprocessor_keeps_masvnrtype_none_feature() -> None:
+    df = load_ames_raw()
+    X = df.drop(columns=[TARGET])
+    X_train, _, _, _ = train_test_split(
+        X, df[TARGET], test_size=TEST_SIZE, random_state=RANDOM_STATE
+    )
+
+    pipe = build_preprocessor(feature_set="full", for_linear=False)
+    pipe.fit(X_train)
+    feat_names = pipe.get_feature_names_out()
+
+    assert "MasVnrType_None" in set(feat_names)
+    assert len(feat_names) == 261
+
+
 def test_full_preprocessor_on_raw_dataset_if_available() -> None:
     raw_path = Path("data/raw/train.csv")
     if not raw_path.exists():
         pytest.skip("data/raw/train.csv belum tersedia di lokal.")
 
-    df = pd.read_csv(raw_path).head(30)
+    df = load_ames_raw(raw_path).head(30)
     X = df.drop(columns=["SalePrice"])
 
     for for_linear in (False, True):
