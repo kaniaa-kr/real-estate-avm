@@ -1,7 +1,7 @@
 {
   "model_version": "v1",
   "algorithm": "Ridge",
-  "trained_at": "2026-11-25T16:03:52+00:00",
+  "trained_at": "2026-12-02T11:07:11+00:00",
   "features_used": [
     "OverallQual",
     "GrLivArea",
@@ -26,10 +26,10 @@
       "r2": 0.8884
     },
     "benchmark_full_features": {
-      "rmsle": 0.1256,
-      "mae_usd": 14034,
-      "rmse_usd": 22152,
-      "r2": 0.936
+      "rmsle": 0.1259,
+      "mae_usd": 14088,
+      "rmse_usd": 22123,
+      "r2": 0.9362
     }
   },
   "interval": {
@@ -43,6 +43,28 @@
   "split": {
     "random_state": 42,
     "test_size": 0.2
+  },
+  "selected_models": {
+    "test_10_features": {
+      "scenario": 2,
+      "feature_set": "ui10",
+      "algorithm": "Ridge",
+      "for_linear": true,
+      "best_params": {
+        "model__alpha": 3.1622776601683795
+      },
+      "cv_rmsle": 0.134129
+    },
+    "benchmark_full_features": {
+      "scenario": 1,
+      "feature_set": "full",
+      "algorithm": "Lasso",
+      "for_linear": true,
+      "best_params": {
+        "model__alpha": 0.0007196856730011522
+      },
+      "cv_rmsle": 0.109043
+    }
   },
   "library_versions": {
     "python": "3.13.13",
