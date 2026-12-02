@@ -1,0 +1,8 @@
+# .mailmap — satukan identitas commit berdasarkan email yang sama.
+# Format: Nama Kanonik <email-kanonik> Nama Lama <email-lama>
+#
+# Email h1101241004@student.untan.ac.id pernah memakai dua nama tampilan.
+Veer <h1101241004@student.untan.ac.id> Andriadie <h1101241004@student.untan.ac.id>
+#
+# Email shalwanafiisa@gmail.com pernah memakai dua nama tampilan.
+Shalwa Nafiisa <shalwanafiisa@gmail.com> JerukMandarinm <shalwanafiisa@gmail.com>
